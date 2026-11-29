@@ -117,7 +117,7 @@ func (s *Store) ListStocks(ctx context.Context, keyword string, page, pageSize i
 		"start": (page - 1) * pageSize,
 	}
 	if keyword != "" {
-		where = " WHERE code CONTAINS $q OR name CONTAINS $q"
+		where = " WHERE code CONTAINS $q OR name CONTAINS $q OR industry CONTAINS $q OR region CONTAINS $q"
 		params["q"] = keyword
 	}
 
@@ -137,13 +137,18 @@ func (s *Store) ListStocks(ctx context.Context, keyword string, page, pageSize i
 	}
 
 	type stockRow struct {
-		Code   string `json:"code"`
-		Symbol string `json:"symbol"`
-		Name   string `json:"name"`
-		Market string `json:"market"`
+		Code     string `json:"code"`
+		Symbol   string `json:"symbol"`
+		Name     string `json:"name"`
+		Market   string `json:"market"`
+		Industry string `json:"industry"`
+		Region   string `json:"region"`
 	}
 	listRes, err := surrealdb.Query[[]stockRow](ctx, s.db,
-		"SELECT code, symbol, name, market FROM stock"+where+
+		`SELECT code, symbol, name, market,
+		        industry ?? "" AS industry,
+		        region ?? "" AS region
+		 FROM stock`+where+
 			" ORDER BY code LIMIT $limit START $start;", params)
 	if err != nil {
 		return out, fmt.Errorf("查询股票列表失败: %w", err)
@@ -159,10 +164,12 @@ func (s *Store) ListStocks(ctx context.Context, keyword string, page, pageSize i
 		index[st.Code] = len(out.Items)
 		codes = append(codes, st.Code)
 		out.Items = append(out.Items, domain.StockQuote{
-			Code:   st.Code,
-			Symbol: st.Symbol,
-			Name:   st.Name,
-			Market: st.Market,
+			Code:     st.Code,
+			Symbol:   st.Symbol,
+			Name:     st.Name,
+			Market:   st.Market,
+			Industry: st.Industry,
+			Region:   st.Region,
 		})
 	}
 
@@ -226,8 +233,21 @@ func (s *Store) Kline(ctx context.Context, code string, days int) (domain.KlineS
 	}
 	out := domain.KlineSeries{Items: []domain.KlinePoint{}}
 
-	stockRes, err := surrealdb.Query[[]domain.Stock](ctx, s.db,
-		"SELECT code, symbol, name, market FROM stock WHERE code = $code LIMIT 1;",
+	type stockInfo struct {
+		Code     string   `json:"code"`
+		Symbol   string   `json:"symbol"`
+		Name     string   `json:"name"`
+		Market   string   `json:"market"`
+		Industry string   `json:"industry"`
+		Region   string   `json:"region"`
+		Concepts []string `json:"concepts"`
+	}
+	stockRes, err := surrealdb.Query[[]stockInfo](ctx, s.db,
+		`SELECT code, symbol, name, market,
+		        industry ?? "" AS industry,
+		        region ?? "" AS region,
+		        concepts ?? [] AS concepts
+		 FROM stock WHERE code = $code LIMIT 1;`,
 		map[string]any{"code": code})
 	if err != nil {
 		return out, fmt.Errorf("查询股票信息失败: %w", err)
@@ -240,6 +260,12 @@ func (s *Store) Kline(ctx context.Context, code string, days int) (domain.KlineS
 	out.Symbol = st.Symbol
 	out.Name = st.Name
 	out.Market = st.Market
+	out.Industry = st.Industry
+	out.Region = st.Region
+	out.Concepts = st.Concepts
+	if out.Concepts == nil {
+		out.Concepts = []string{}
+	}
 
 	type barRow struct {
 		TradeDate string  `json:"trade_date"`

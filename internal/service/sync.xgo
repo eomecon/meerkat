@@ -40,17 +40,19 @@ type Options struct {
 }
 
 type Summary struct {
-	Total    int
-	Synced   int
-	Empty    int
-	Failed   int
-	Bars     int
-	Duration time.Duration
+	Total      int
+	Synced     int
+	Empty      int
+	Failed     int
+	Bars       int
+	Classified int
+	Duration   time.Duration
 }
 
 // StockSource 是同步所需的外部行情源接口，由 source 层实现。
 type StockSource interface {
 	FetchStocks(ctx context.Context) ([]domain.Stock, error)
+	FetchClassifications(ctx context.Context) ([]domain.StockClassification, error)
 	FetchDailyBars(ctx context.Context, symbol string, start, end time.Time, limit int) ([]domain.Bar, error)
 }
 
@@ -58,6 +60,7 @@ type StockSource interface {
 type SyncRepository interface {
 	EnsureSchema(ctx context.Context) error
 	UpsertStocks(ctx context.Context, stocks []domain.Stock) error
+	UpsertClassifications(ctx context.Context, stocks []domain.Stock) error
 	LoadStates(ctx context.Context) (map[string]domain.SyncState, error)
 	LastTradeDate(ctx context.Context, code string) (string, error)
 	UpsertBars(ctx context.Context, code string, rows []domain.KlineRow, state domain.SyncState) error
@@ -114,6 +117,8 @@ func (s *Sync) Run(ctx context.Context, opts Options) (Summary, error) {
 		return sum, err
 	}
 	s.logger.Info("股票列表已更新", "count", len(stocks))
+
+	sum.Classified = s.refreshClassifications(ctx, stocks)
 
 	stocks = selectStocks(stocks, opts.Codes, opts.Limit)
 	sum.Total = len(stocks)
@@ -205,6 +210,48 @@ func (s *Sync) Run(ctx context.Context, opts Options) (Summary, error) {
 		return sum, fmt.Errorf("%d/%d 只股票同步失败", sum.Failed, sum.Total)
 	}
 	return sum, nil
+}
+
+// refreshClassifications 拉取并写入个股分类；失败时保留已有分类，不影响日 K 同步。
+func (s *Sync) refreshClassifications(ctx context.Context, stocks []domain.Stock) int {
+	s.logger.Info("刷新个股分类")
+	items, err := s.source.FetchClassifications(ctx)
+	if err != nil {
+		s.logger.Warn("个股分类拉取失败，保留已有分类", "err", err)
+		return 0
+	}
+
+	classified := applyClassifications(stocks, items)
+	if len(classified) == 0 {
+		s.logger.Warn("没有匹配到可更新的个股分类")
+		return 0
+	}
+	if err := s.repo.UpsertClassifications(ctx, classified); err != nil {
+		s.logger.Warn("个股分类写入失败，保留已有分类", "err", err)
+		return 0
+	}
+	s.logger.Info("个股分类已更新", "count", len(classified))
+	return len(classified)
+}
+
+func applyClassifications(stocks []domain.Stock, items []domain.StockClassification) []domain.Stock {
+	byCode := make(map[string]domain.Stock, len(stocks))
+	for _, stock := range stocks {
+		byCode[stock.Code] = stock
+	}
+
+	out := make([]domain.Stock, 0, len(items))
+	for _, item := range items {
+		stock, ok := byCode[item.Code]
+		if !ok {
+			continue
+		}
+		stock.Industry = item.Industry
+		stock.Region = item.Region
+		stock.Concepts = item.Concepts
+		out = append(out, stock)
+	}
+	return out
 }
 
 func (s *Sync) syncOne(ctx context.Context, stock domain.Stock, opts Options, prior domain.SyncState, dropDate string) stockResult {

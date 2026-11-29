@@ -8,12 +8,23 @@ import (
 // ErrNotFound 表示查询的记录不存在。
 var ErrNotFound = errors.New("记录不存在")
 
-// Stock 表示 A 股股票的基础信息。
+// Stock 表示 A 股股票的基础信息和分类。
 type Stock struct {
-	Code   string `json:"code"`
-	Symbol string `json:"symbol"`
-	Name   string `json:"name"`
-	Market string `json:"market"`
+	Code     string   `json:"code"`
+	Symbol   string   `json:"symbol"`
+	Name     string   `json:"name"`
+	Market   string   `json:"market"`
+	Industry string   `json:"industry"`
+	Region   string   `json:"region"`
+	Concepts []string `json:"concepts"`
+}
+
+// StockClassification 是个股的行业、地域和概念分类。
+type StockClassification struct {
+	Code     string   `json:"code"`
+	Industry string   `json:"industry"`
+	Region   string   `json:"region"`
+	Concepts []string `json:"concepts"`
 }
 
 // Bar 是一根未复权的日 K 线，Volume 单位为手。
@@ -96,6 +107,8 @@ type StockQuote struct {
 	Symbol    string   `json:"symbol"`
 	Name      string   `json:"name"`
 	Market    string   `json:"market"`
+	Industry  string   `json:"industry"`
+	Region    string   `json:"region"`
 	TradeDate string   `json:"trade_date"`
 	Close     *float64 `json:"close"`
 	Change    *float64 `json:"change"`
@@ -125,9 +138,12 @@ type KlinePoint struct {
 
 // KlineSeries 是某只股票的日 K 序列及基础信息。
 type KlineSeries struct {
-	Code   string       `json:"code"`
-	Symbol string       `json:"symbol"`
-	Name   string       `json:"name"`
-	Market string       `json:"market"`
-	Items  []KlinePoint `json:"items"`
+	Code     string       `json:"code"`
+	Symbol   string       `json:"symbol"`
+	Name     string       `json:"name"`
+	Market   string       `json:"market"`
+	Industry string       `json:"industry"`
+	Region   string       `json:"region"`
+	Concepts []string     `json:"concepts"`
+	Items    []KlinePoint `json:"items"`
 }

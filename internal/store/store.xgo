@@ -16,7 +16,11 @@ DEFINE FIELD IF NOT EXISTS code ON stock TYPE string;
 DEFINE FIELD IF NOT EXISTS symbol ON stock TYPE string;
 DEFINE FIELD IF NOT EXISTS name ON stock TYPE string;
 DEFINE FIELD IF NOT EXISTS market ON stock TYPE string;
+DEFINE FIELD IF NOT EXISTS industry ON stock TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS region ON stock TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS concepts ON stock TYPE option<array<string>>;
 DEFINE FIELD IF NOT EXISTS updated_at ON stock TYPE datetime DEFAULT time::now();
+DEFINE INDEX IF NOT EXISTS stock_code ON stock FIELDS code;
 
 DEFINE TABLE IF NOT EXISTS kline SCHEMAFULL;
 DEFINE FIELD IF NOT EXISTS code ON kline TYPE string;
@@ -46,6 +50,17 @@ INSERT INTO stock $rows ON DUPLICATE KEY UPDATE
   symbol = $input.symbol,
   name = $input.name,
   market = $input.market,
+  updated_at = time::now();
+`
+
+const upsertClassificationSQL = `
+INSERT INTO stock $rows ON DUPLICATE KEY UPDATE
+  symbol = $input.symbol,
+  name = $input.name,
+  market = $input.market,
+  industry = $input.industry,
+  region = $input.region,
+  concepts = $input.concepts,
   updated_at = time::now();
 `
 
@@ -129,6 +144,39 @@ func (s *Store) UpsertStocks(ctx context.Context, stocks []domain.Stock) error {
 		}
 		if _, err := surrealdb.Query[any](ctx, s.db, upsertStockSQL, map[string]any{"rows": rows}); err != nil {
 			return fmt.Errorf("写入股票列表失败: %w", err)
+		}
+	}
+	return nil
+}
+
+// UpsertClassifications 批量更新股票的行业、地域和概念分类。
+func (s *Store) UpsertClassifications(ctx context.Context, stocks []domain.Stock) error {
+	const chunkSize = 500
+
+	for start := 0; start < len(stocks); start += chunkSize {
+		end := start + chunkSize
+		if end > len(stocks) {
+			end = len(stocks)
+		}
+		rows := make([]map[string]any, 0, end-start)
+		for _, stock := range stocks[start:end] {
+			concepts := stock.Concepts
+			if concepts == nil {
+				concepts = []string{}
+			}
+			rows = append(rows, map[string]any{
+				"id":       stock.Code,
+				"code":     stock.Code,
+				"symbol":   stock.Symbol,
+				"name":     stock.Name,
+				"market":   stock.Market,
+				"industry": stock.Industry,
+				"region":   stock.Region,
+				"concepts": concepts,
+			})
+		}
+		if _, err := surrealdb.Query[any](ctx, s.db, upsertClassificationSQL, map[string]any{"rows": rows}); err != nil {
+			return fmt.Errorf("写入股票分类失败: %w", err)
 		}
 	}
 	return nil

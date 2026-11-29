@@ -124,6 +124,8 @@
           </div>
         </div>
 
+        <div class="chart-tags hidden" id="chart-tags"></div>
+
         <div class="chart-body">
           <div id="chart" role="img" aria-label="日 K 线图"></div>
           <div class="chart-overlay" id="chart-overlay">
@@ -180,7 +182,7 @@
             <circle cx="11" cy="11" r="7"></circle>
             <path d="m20 20-3.5-3.5"></path>
           </svg>
-          <input id="search-input" type="search" placeholder="搜索代码或名称" autocomplete="off" spellcheck="false" maxlength="40" aria-label="搜索股票代码或名称">
+          <input id="search-input" type="search" placeholder="搜索代码、名称或行业" autocomplete="off" spellcheck="false" maxlength="40" aria-label="搜索股票代码、名称或行业">
           <button class="search-clear hidden" id="search-clear" type="button" aria-label="清除搜索">×</button>
         </div>
       </div>
@@ -191,6 +193,7 @@
             <tr>
               <th scope="col">代码</th>
               <th scope="col">名称</th>
+              <th scope="col" class="col-industry">行业</th>
               <th scope="col" class="num">收盘价</th>
               <th scope="col" class="num">涨跌额</th>
               <th scope="col" class="num">涨跌幅</th>

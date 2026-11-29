@@ -14,6 +14,7 @@ A 股日 K 数据同步服务。使用 [XGo](https://github.com/goplus/xgo) 开�
 - **非交易日跳过**：以上证指数最近日 K 判断当天是否为交易日。
 - **幂等写入**：记录 ID 为 `代码_日期`，重复执行不会产生重复数据。
 - **多源容错**：腾讯日 K 接口按沪深/北交所选择最优通道，失败时自动降级到备用域名和新浪行情。
+- **个股分类**：从东财获取行业、地域和概念标签，随股票列表一起刷新；分类拉取失败只记录日志，不影响日 K 同步。
 - **容错**：HTTP 超时/重试、请求限速、单只股票失败不影响整体，失败状态落库。
 - **自动修复**：同步状态丢失时回退查询 kline 最新日期；缺失区间会在下次同步补齐。
 - **行情看板**：内嵌 Web 页面，展示市场概览、涨跌幅榜、股票搜索与个股日 K 线，无需单独构建前端。
@@ -23,9 +24,9 @@ A 股日 K 数据同步服务。使用 [XGo](https://github.com/goplus/xgo) 开�
 ## 数据流
 
 ```text
-新浪财经股票列表 ─────────────────┐
-                                 ├──> 并发拉取/解析 ──> 计算涨跌 ──> SurrealDB (WebSocket)
-腾讯日 K（沪深 kline / 北交所 newfqkline，失败降级新浪）──┘
+新浪财经股票列表 ────> 股票基础信息 ─────────────┐
+东财个股分类 ────────> 行业/地域/概念 ───────────┼──> SurrealDB (WebSocket)
+腾讯日 K ────────────> 日 K 与涨跌计算 ──────────┘
 ```
 
 ## 架构
@@ -38,7 +39,7 @@ main.xgo
         └─> internal/service 应用服务：同步编排、行情查询用例
               ├─> internal/domain   领域模型与错误
               ├─> internal/store    SurrealDB 仓储实现
-              └─> internal/source   行情源网关实现
+              └─> internal/source   行情源网关：新浪列表、东财分类、腾讯日 K
 ```
 
 `service` 定义 `SyncRepository`、`MarketRepository`、`StockSource` 接口，`store` 与 `source` 分别实现，因此应用服务不依赖具体的数据库或行情供应商。
@@ -59,7 +60,7 @@ js/api.js           统一的 fetch 与错误处理
 
 - XGo >= 1.8（`xgo version`）
 - Docker（用于运行 [SurrealDB](https://github.com/surrealdb/surrealdb)）
-- 可访问新浪、腾讯公开行情接口
+- 可访问新浪、东财、腾讯公开行情接口
 
 ## 快速开始
 
@@ -102,9 +103,9 @@ make build
 页面由 Go 服务直接托管，静态资源编译进二进制，不需要 Node.js 或前端构建步骤。
 
 - 市场概览：最新交易日、涨跌家数、覆盖率和总成交量。
-- 个股日 K：蜡烛图、成交量、MA5/10/20/60、缩放与 1 月 / 3 月 / 6 月 / 1 年切换。
+- 个股日 K：蜡烛图、成交量、MA5/10/20/60、缩放、1 月 / 3 月 / 6 月 / 1 年切换，以及行业/地域/概念标签。
 - 涨跌幅榜：最近交易日涨幅榜与跌幅榜，点击切换个股。
-- 股票列表：按代码或名称搜索，分页浏览，附带最近交易日快照。
+- 股票列表：按代码、名称或行业搜索，分页浏览，附带行业与最近交易日快照。
 - 同步状态：成功 / 空数据 / 失败数量、最近同步时间与失败明细。
 
 ### API
@@ -113,10 +114,10 @@ make build
 | --- | --- | --- |
 | GET | `/api/health` | 健康检查 |
 | GET | `/api/overview` | 市场概览、涨跌幅榜与同步状态 |
-| GET | `/api/stocks?q=&page=1&page_size=50` | 股票分页列表及最近行情快照 |
-| GET | `/api/kline?code=600000&days=120` | 个股日 K 序列 |
+| GET | `/api/stocks?q=&page=1&page_size=50` | 股票分页列表及行业/地域、最近行情快照 |
+| GET | `/api/kline?code=600000&days=120` | 个股日 K 序列及行业/地域/概念分类 |
 
-参数限制：`q` 最多 40 个字符；`page` 为 1..100000；`page_size` 为 10..200（默认 50）；`days` 为 1..700（默认 120）。`code` 支持 6 位代码或 `sh` / `sz` / `bj` 前缀。
+`q` 匹配代码、名称、行业或地域。参数限制：`q` 最多 40 个字符；`page` 为 1..100000；`page_size` 为 10..200（默认 50）；`days` 为 1..700（默认 120）。`code` 支持 6 位代码或 `sh` / `sz` / `bj` 前缀。
 
 服务默认只监听 `127.0.0.1:8080`，且不内置登录鉴权。需要对外访问时，请通过反向代理增加 HTTPS 与访问控制。
 
@@ -172,6 +173,9 @@ meerkat version
 | `symbol` | string | 带市场前缀，如 `sh600000` |
 | `name` | string | 股票名称 |
 | `market` | string | `sh` / `sz` / `bj` |
+| `industry` | option\<string\> | 东财行业，如 `银行Ⅱ` |
+| `region` | option\<string\> | 地域板块，如 `上海板块` |
+| `concepts` | option\<array\<string\>\> | 概念标签，如 `互联网金融` |
 | `updated_at` | datetime | 更新时间 |
 
 记录 ID 为 `stock:⟨代码⟩`。
@@ -223,6 +227,13 @@ SELECT code, last_date, error, last_run
 FROM sync_state
 WHERE status = 'error'
 ORDER BY last_run DESC;
+
+-- 行业分布
+SELECT industry, count() AS stocks
+FROM stock
+WHERE industry IS NOT NONE
+GROUP BY industry
+ORDER BY stocks DESC;
 ```
 
 ## 数据口径与限制
@@ -231,6 +242,7 @@ ORDER BY last_run DESC;
 - `pct_change` 基于不复权收盘价计算。除权除息日会出现较大跳变（例如 000028 在 2026-06-24 实施 `10派6.16元送1股`，当日 `pct_change` 约为 -13.7%），这是不复权数据的正常现象。
 - 当天 15:30 之前运行不会写入当日尚未定型的 K 线。
 - 新股、停牌股票返回不足 120 根时，按实际可用数量写入。
+- 行业、地域和概念标签来自东财公开行情列表，每次同步随股票列表一起刷新。分类拉取失败只记录日志并保留已有值，不影响本次同步。
 - 全量同步会刷新股票列表并覆盖窗口内已有数据；增量同步会重写最近一根 K 线以修正数据。
 - 公开接口可能限流或调整，可通过 `SYNC_RATE_LIMIT`、`SYNC_CONCURRENCY` 调整抓取速度。
 
@@ -250,7 +262,7 @@ main.xgo                   组合根：CLI、定时任务、依赖装配
 internal/config            环境变量配置
 internal/domain            领域模型与错误
 internal/service           应用服务：同步编排、行情查询
-internal/source            行情源网关：新浪列表 / 腾讯日 K 抓取与解析
+internal/source            行情源网关：新浪列表 / 东财分类 / 腾讯日 K
 internal/store             SurrealDB 仓储：表结构、读写与看板查询
 internal/web               HTTP 传输层（yap 路由）与静态页面托管
 internal/web/assets        内嵌页面、样式、脚本与 ECharts

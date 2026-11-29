@@ -14,6 +14,7 @@ An A-share daily K-line data sync service. Built with [XGo](https://github.com/g
 - **Non-trading-day skip**: uses the latest SSE Composite Index daily bar to decide whether today is a trading day.
 - **Idempotent writes**: record IDs use `code_date`, so reruns do not create duplicates.
 - **Multi-source fallback**: the Tencent daily K-line endpoint picks the best channel for Shanghai/Shenzhen vs. Beijing, and falls back to alternate domains and Sina on failure.
+- **Stock classification**: industry, region, and concept tags from Eastmoney, refreshed with the stock list; a classification fetch failure is logged without failing the K-line sync.
 - **Resilience**: HTTP timeouts/retries, rate limiting, per-stock failures do not abort the run, and failure state is persisted.
 - **Self-healing**: when sync state is lost, falls back to the latest date in `kline`; missing ranges are filled on the next run.
 - **Dashboard**: embedded web page with market overview, gainers/losers, stock search, and per-stock daily candlesticks; no separate frontend build.
@@ -23,9 +24,9 @@ An A-share daily K-line data sync service. Built with [XGo](https://github.com/g
 ## Data flow
 
 ```text
-Sina stock list ─┐
-                 ├──> concurrent fetch/parse ──> compute change ──> SurrealDB (WebSocket)
-Tencent daily K ─┘   (SH/SZ kline / BJ newfqkline, fallback to Sina)
+Sina stock list ──────> stock basics ──────────────┐
+Eastmoney classify ───> industry/region/concepts ──┼──> SurrealDB (WebSocket)
+Tencent daily K ──────> daily bars + change ────────┘
 ```
 
 ## Architecture
@@ -38,7 +39,7 @@ main.xgo
         └─> internal/service application services: sync orchestration, market queries
               ├─> internal/domain   domain models and errors
               ├─> internal/store    SurrealDB repository implementation
-              └─> internal/source   market data gateway implementation
+              └─> internal/source   market data gateway: Sina list, Eastmoney classification, Tencent daily K
 ```
 
 `service` defines the `SyncRepository`, `MarketRepository`, and `StockSource` interfaces; `store` and `source` implement them, so application services do not depend on a specific database or market data vendor.
@@ -59,7 +60,7 @@ js/api.js           shared fetch and error handling
 
 - XGo >= 1.8 (`xgo version`)
 - Docker (to run [SurrealDB](https://github.com/surrealdb/surrealdb))
-- Network access to the public Sina and Tencent market data endpoints
+- Network access to the public Sina, Eastmoney, and Tencent market data endpoints
 
 ## Quick start
 
@@ -102,9 +103,9 @@ By default it runs an incremental sync at 18:00 (Asia/Shanghai) on weekdays and 
 The page is served directly by the Go service; static assets are compiled into the binary, so no Node.js or frontend build step is required.
 
 - Market overview: latest trading day, advancers/decliners, coverage, and total volume.
-- Per-stock daily K: candlesticks, volume, MA5/10/20/60, zoom, and 1M / 3M / 6M / 1Y ranges.
+- Per-stock daily K: candlesticks, volume, MA5/10/20/60, zoom, 1M / 3M / 6M / 1Y ranges, and industry/region/concept tags.
 - Gainers/losers: top gainers and losers for the latest trading day; click to switch stocks.
-- Stock list: search by code or name, paginated, with a latest-day snapshot.
+- Stock list: search by code, name, or industry, paginated, with industry and latest-day quotes.
 - Sync status: success / empty / failed counts, last sync time, and failure details.
 
 ### API
@@ -113,10 +114,10 @@ The page is served directly by the Go service; static assets are compiled into t
 | --- | --- | --- |
 | GET | `/api/health` | Health check |
 | GET | `/api/overview` | Market overview, movers, and sync status |
-| GET | `/api/stocks?q=&page=1&page_size=50` | Paginated stock list with latest quotes |
-| GET | `/api/kline?code=600000&days=120` | Daily K-line series for a stock |
+| GET | `/api/stocks?q=&page=1&page_size=50` | Paginated stock list with industry/region and latest quotes |
+| GET | `/api/kline?code=600000&days=120` | Daily K-line series plus industry/region/concept classification |
 
-Parameter limits: `q` is at most 40 characters; `page` is 1..100000; `page_size` is 10..200 (default 50); `days` is 1..700 (default 120). `code` accepts a 6-digit code or a `sh` / `sz` / `bj` prefix.
+`q` matches code, name, industry, or region. Parameter limits: `q` is at most 40 characters; `page` is 1..100000; `page_size` is 10..200 (default 50); `days` is 1..700 (default 120). `code` accepts a 6-digit code or a `sh` / `sz` / `bj` prefix.
 
 The service listens on `127.0.0.1:8080` by default and has no built-in authentication. For external access, put it behind a reverse proxy with HTTPS and access control.
 
@@ -172,6 +173,9 @@ All settings can be provided via environment variables; flags such as `--days` /
 | `symbol` | string | Market-prefixed symbol, e.g. `sh600000` |
 | `name` | string | Stock name |
 | `market` | string | `sh` / `sz` / `bj` |
+| `industry` | option\<string\> | Eastmoney industry, e.g. `银行Ⅱ` |
+| `region` | option\<string\> | Region board, e.g. `上海板块` |
+| `concepts` | option\<array\<string\>\> | Concept tags, e.g. `互联网金融` |
 | `updated_at` | datetime | Last update time |
 
 Record ID is `stock:⟨code⟩`.
@@ -223,6 +227,13 @@ SELECT code, last_date, error, last_run
 FROM sync_state
 WHERE status = 'error'
 ORDER BY last_run DESC;
+
+-- Industry distribution
+SELECT industry, count() AS stocks
+FROM stock
+WHERE industry IS NOT NONE
+GROUP BY industry
+ORDER BY stocks DESC;
 ```
 
 ## Data conventions and limitations
@@ -231,6 +242,7 @@ ORDER BY last_run DESC;
 - `pct_change` is computed from unadjusted closes. Ex-dividend/ex-rights days can show large jumps (e.g. 000028 implemented `10派6.16元送1股` on 2026-06-24, and `pct_change` was about -13.7% that day); this is expected for unadjusted data.
 - Runs before 15:30 on a trading day do not write the current day's still-forming K-line.
 - New listings and suspended stocks may return fewer than 120 bars; the available count is written as-is.
+- Industry, region, and concept tags come from Eastmoney's public quote list and are refreshed with the stock list on every sync. A classification failure is logged and preserves previously stored values; it does not fail the run.
 - Full sync refreshes the stock list and overwrites existing data in the window; incremental sync rewrites the latest bar to correct it.
 - Public endpoints may rate-limit or change; tune `SYNC_RATE_LIMIT` and `SYNC_CONCURRENCY` to adjust fetch speed.
 
@@ -250,7 +262,7 @@ main.xgo                   composition root: CLI, scheduler, dependency wiring
 internal/config            environment configuration
 internal/domain            domain models and errors
 internal/service           application services: sync orchestration, market queries
-internal/source            market data gateway: Sina list / Tencent daily K fetch and parse
+internal/source            market data gateway: Sina list / Eastmoney classification / Tencent daily K
 internal/store             SurrealDB repository: schema, reads/writes, dashboard queries
 internal/web               HTTP transport (yap routing) and static page hosting
 internal/web/assets        embedded pages, styles, scripts, and ECharts

@@ -102,6 +102,32 @@ func TestSelectStocks(t *testing.T) {
 	}
 }
 
+func TestApplyClassifications(t *testing.T) {
+	stocks := []domain.Stock{
+		{Code: "000001", Symbol: "sz000001", Name: "平安银行", Market: "sz"},
+		{Code: "600000", Symbol: "sh600000", Name: "浦发银行", Market: "sh"},
+	}
+	items := []domain.StockClassification{
+		{Code: "600000", Industry: "银行", Region: "上海板块", Concepts: []string{"融资融券"}},
+		{Code: "999999", Industry: "未知"},
+		{Code: "000001", Industry: "银行", Region: "深圳板块"},
+	}
+
+	got := applyClassifications(stocks, items)
+	if len(got) != 2 {
+		t.Fatalf("want 2 classified stocks, got %d", len(got))
+	}
+	if got[0].Code != "600000" || got[0].Name != "浦发银行" || got[0].Industry != "银行" {
+		t.Fatalf("stock basics should be preserved: %+v", got[0])
+	}
+	if len(got[0].Concepts) != 1 || got[0].Concepts[0] != "融资融券" {
+		t.Fatalf("unexpected concepts: %+v", got[0].Concepts)
+	}
+	if got[1].Code != "000001" || got[1].Region != "深圳板块" {
+		t.Fatalf("unexpected second stock: %+v", got[1])
+	}
+}
+
 func TestParseMode(t *testing.T) {
 	for _, raw := range []string{"full", "FULL", "all"} {
 		m, err := ParseMode(raw)

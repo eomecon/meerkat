@@ -205,6 +205,8 @@ func TestStocksEndpoint(t *testing.T) {
 			Symbol:    "sz000099",
 			Name:      "中信海直",
 			Market:    "sz",
+			Industry:  "航空机场",
+			Region:    "深圳板块",
 			TradeDate: "2026-11-27",
 			Close:     ptr(12.34),
 			Change:    ptr(-0.56),
@@ -230,6 +232,9 @@ func TestStocksEndpoint(t *testing.T) {
 	item := body.Items[0]
 	if item.Code != "000099" || item.Name != "中信海直" || item.Market != "sz" {
 		t.Fatalf("unexpected item: %+v", item)
+	}
+	if item.Industry != "航空机场" || item.Region != "深圳板块" {
+		t.Fatalf("unexpected classification: %+v", item)
 	}
 	if item.Close == nil || *item.Close != 12.34 || item.PctChange == nil || *item.PctChange != -4.34 {
 		t.Fatalf("unexpected quote: %+v", item)
@@ -278,10 +283,13 @@ func TestStocksNilItemsEncodeAsArray(t *testing.T) {
 
 func TestKlineEndpoint(t *testing.T) {
 	st := &fakeStore{series: domain.KlineSeries{
-		Code:   "600000",
-		Symbol: "sh600000",
-		Name:   "浦发银行",
-		Market: "sh",
+		Code:     "600000",
+		Symbol:   "sh600000",
+		Name:     "浦发银行",
+		Market:   "sh",
+		Industry: "银行",
+		Region:   "上海板块",
+		Concepts: []string{"融资融券", "沪股通"},
 		Items: []domain.KlinePoint{{
 			Date:      "2026-11-27",
 			Open:      10.69,
@@ -306,6 +314,9 @@ func TestKlineEndpoint(t *testing.T) {
 	decodeJSON(t, rec, &body)
 	if body.Code != "600000" || body.Name != "浦发银行" || len(body.Items) != 1 {
 		t.Fatalf("unexpected series: %+v", body)
+	}
+	if body.Industry != "银行" || body.Region != "上海板块" || len(body.Concepts) != 2 {
+		t.Fatalf("unexpected classification: %+v", body)
 	}
 	if body.Items[0].Close != 10.55 || body.Items[0].Volume != 798730 {
 		t.Fatalf("unexpected point: %+v", body.Items[0])

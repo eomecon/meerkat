@@ -328,6 +328,7 @@ export class DashboardView {
       chartDate: $('chart-date'),
       chartClose: $('chart-close'),
       chartChange: $('chart-change'),
+      chartTags: $('chart-tags'),
       rangeTabs: $('range-tabs'),
       chartEl: $('chart'),
       chartOverlay: $('chart-overlay'),
@@ -618,7 +619,7 @@ export class DashboardView {
       const tr = document.createElement('tr');
       const td = document.createElement('td');
       td.className = 'table-empty';
-      td.colSpan = 7;
+      td.colSpan = 8;
       td.textContent = query
         ? '没有找到匹配“' + query + '”的股票'
         : '暂无股票数据，请先运行同步任务';
@@ -666,6 +667,14 @@ export class DashboardView {
     const nameTd = document.createElement('td');
     nameTd.append(el('span', 'stock-name', item.name || item.code));
     tr.append(nameTd);
+
+    const industryTd = document.createElement('td');
+    industryTd.className = 'col-industry';
+    const industry = el('span', 'industry-cell', item.industry || '—');
+    const region = item.region || '';
+    industryTd.title = [item.industry, region].filter(Boolean).join(' · ');
+    industryTd.append(industry);
+    tr.append(industryTd);
 
     const trend = item.pct_change != null ? item.pct_change : item.change;
     const trendClass = dirClass(trend);
@@ -743,6 +752,39 @@ export class DashboardView {
     if (name) this.dom.chartName.textContent = name;
     this.dom.chartCode.textContent = code;
     this.dom.chartCode.classList.remove('hidden');
+    this.renderChartTags(null);
+  }
+
+  renderChartTags(data) {
+    const wrap = this.dom.chartTags;
+    wrap.replaceChildren();
+    if (!data) {
+      wrap.classList.add('hidden');
+      return;
+    }
+
+    const tags = [];
+    if (data.industry) tags.push(['tag-industry', data.industry]);
+    if (data.region) tags.push(['tag-region', data.region]);
+    const concepts = Array.isArray(data.concepts) ? data.concepts : [];
+    const shown = concepts.slice(0, 10);
+    for (const concept of shown) tags.push(['tag-concept', concept]);
+    if (!tags.length) {
+      wrap.classList.add('hidden');
+      return;
+    }
+
+    for (const [kind, text] of tags) {
+      const tag = el('span', 'tag ' + kind, text);
+      tag.title = text;
+      wrap.append(tag);
+    }
+    if (concepts.length > shown.length) {
+      const more = el('span', 'tag tag-more', '+' + (concepts.length - shown.length));
+      more.title = concepts.slice(shown.length).join('、');
+      wrap.append(more);
+    }
+    wrap.classList.remove('hidden');
   }
 
   scrollChartIntoView() {
@@ -784,6 +826,7 @@ export class DashboardView {
     d.chartClose.textContent = '—';
     d.chartChange.textContent = '';
     d.chartDate.textContent = '';
+    this.renderChartTags(null);
     const onRetry = retryCode ? () => this.emit('retryKline', retryCode) : null;
     this.setChartMessage('K 线加载失败', message, onRetry);
   }
@@ -802,6 +845,7 @@ export class DashboardView {
     } else {
       d.chartMarket.classList.add('hidden');
     }
+    this.renderChartTags(data);
 
     const last = items[items.length - 1];
     if (!last) {

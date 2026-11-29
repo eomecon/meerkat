@@ -41,6 +41,84 @@ func TestParseSinaStocksNullPage(t *testing.T) {
 	}
 }
 
+func TestParseEastmoneyClassifications(t *testing.T) {
+	body := []byte(`{"rc":0,"data":{"total":4,"diff":[
+		{"f12":"600000","f100":"银行","f102":"上海板块","f103":"融资融券,沪股通,融资融券"},
+		{"f12":"000001","f100":"-","f102":"","f103":"-"},
+		{"f12":"bad","f100":"x","f102":"y","f103":"z"},
+		{"f12":"300750","f100":"电池","f102":"福建板块","f103":""}
+	]}}`)
+
+	items, total, err := parseEastmoneyClassifications(body)
+	if err != nil {
+		t.Fatalf("parseEastmoneyClassifications: %v", err)
+	}
+	if total != 4 {
+		t.Fatalf("total = %d, want 4", total)
+	}
+	if len(items) != 3 {
+		t.Fatalf("want 3 valid rows, got %d", len(items))
+	}
+	if items[0].Code != "600000" || items[0].Industry != "银行" || items[0].Region != "上海板块" {
+		t.Fatalf("unexpected first row: %+v", items[0])
+	}
+	if len(items[0].Concepts) != 2 || items[0].Concepts[0] != "融资融券" || items[0].Concepts[1] != "沪股通" {
+		t.Fatalf("concepts should be split and deduplicated: %+v", items[0].Concepts)
+	}
+	if items[1].Code != "000001" || items[1].Industry != "" || items[1].Region != "" || len(items[1].Concepts) != 0 {
+		t.Fatalf("placeholder values should be normalized: %+v", items[1])
+	}
+}
+
+func TestParseEastmoneyClassificationsNullData(t *testing.T) {
+	items, total, err := parseEastmoneyClassifications([]byte(`{"rc":0,"data":null}`))
+	if err != nil {
+		t.Fatalf("parseEastmoneyClassifications(null): %v", err)
+	}
+	if len(items) != 0 || total != 0 {
+		t.Fatalf("want empty result, got %d items, total %d", len(items), total)
+	}
+}
+
+func TestFetchClassificationsPaginates(t *testing.T) {
+	hits := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		switch r.URL.Query().Get("pn") {
+		case "1":
+			_, _ = w.Write([]byte(`{"rc":0,"data":{"total":3,"diff":[
+				{"f12":"600000","f100":"银行","f102":"上海板块","f103":"融资融券"},
+				{"f12":"000001","f100":"银行","f102":"深圳板块","f103":"-"}
+			]}}`))
+		case "2":
+			_, _ = w.Write([]byte(`{"rc":0,"data":{"total":3,"diff":[
+				{"f12":"300750","f100":"电池","f102":"福建板块","f103":"储能"}
+			]}}`))
+		default:
+			_, _ = w.Write([]byte(`{"rc":0,"data":null}`))
+		}
+	}))
+	defer srv.Close()
+
+	oldURL := eastmoneyClassifyURL
+	eastmoneyClassifyURL = srv.URL + "?pn=%d&pz=%d"
+	defer func() { eastmoneyClassifyURL = oldURL }()
+
+	items, err := NewClient(5*time.Second, 0).FetchClassifications(context.Background())
+	if err != nil {
+		t.Fatalf("FetchClassifications: %v", err)
+	}
+	if hits != 2 {
+		t.Fatalf("want 2 page requests, got %d", hits)
+	}
+	if len(items) != 3 {
+		t.Fatalf("want 3 items, got %d", len(items))
+	}
+	if items[0].Code != "000001" || items[1].Code != "300750" || items[2].Code != "600000" {
+		t.Fatalf("items should be sorted by code: %+v", items)
+	}
+}
+
 func TestParseTencentBars(t *testing.T) {
 	body := []byte(`{"code":0,"msg":"","data":{"sh600000":{"day":[
 		["2026-11-27","10.690","10.550","10.720","10.440","798730.000",{"nd":"2025","FHcontent":"10派6.16元送1股"}],

@@ -150,6 +150,7 @@ func newSyncCmd() *cobra.Command {
 				"empty", summary.Empty,
 				"failed", summary.Failed,
 				"bars", summary.Bars,
+				"classified", summary.Classified,
 				"duration", summary.Duration.Round(time.Millisecond))
 			return err
 		},
@@ -302,7 +303,8 @@ func newServeCmd() *cobra.Command {
 				logger.Info("同步完成",
 					"trigger", trigger,
 					"total", summary.Total, "ok", summary.Synced, "empty", summary.Empty,
-					"bars", summary.Bars, "duration", summary.Duration.Round(time.Millisecond))
+					"bars", summary.Bars, "classified", summary.Classified,
+					"duration", summary.Duration.Round(time.Millisecond))
 			}
 
 			c := cron.New(cron.WithLocation(loc))
