@@ -1,0 +1,361 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"net/http"
+	"os"
+	"os/signal"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"time"
+
+	"github.com/goplus/cobra"
+	"github.com/robfig/cron/v3"
+
+	"github.com/eomecon/meerkat/internal/config"
+	"github.com/eomecon/meerkat/internal/source"
+	"github.com/eomecon/meerkat/internal/store"
+	"github.com/eomecon/meerkat/internal/syncer"
+	"github.com/eomecon/meerkat/internal/web"
+)
+
+const version = "0.1.0"
+
+func main() {
+	if err := newRootCmd().Execute(); err != nil {
+		fmt.Fprintf(os.Stderr, "error: %v\n", err)
+		os.Exit(1)
+	}
+}
+
+func newRootCmd() *cobra.Command {
+	root := &cobra.Command{
+		Use:   "meerkat",
+		Short: "A 股日 K 数据同步服务",
+		Long: `meerkat 通过 WebSocket 连接 SurrealDB，定时同步 A 股日 K 数据，并提供行情看板与只读 HTTP API。
+
+命令行参数优先于环境变量。
+
+环境变量:
+  SURREAL_URL       SurrealDB WebSocket 地址（默认 ws://127.0.0.1:8000）
+  SURREAL_USER      SurrealDB 用户名（默认 root）
+  SURREAL_PASS      SurrealDB 密码（默认 root）
+  SURREAL_NS        命名空间（默认 meerkat）
+  SURREAL_DB        数据库（默认 market）
+  SYNC_CONCURRENCY  并发数（默认 6）
+  SYNC_RATE_LIMIT   每秒请求上限（默认 10）
+  SYNC_TIMEOUT      单次 HTTP 超时（默认 15s）
+  SYNC_DAYS         全量交易日数量（默认 120）
+  SYNC_CRON         定时表达式（默认 0 18 * * 1-5）
+  SYNC_TZ           时区（默认 Asia/Shanghai）
+  HTTP_ADDR         Web 服务监听地址（默认 127.0.0.1:8080）
+  LOG_LEVEL         debug/info/warn/error（默认 info）`,
+		Example: `  meerkat sync --mode full --days 120   # 全量同步最近 120 个交易日
+  meerkat sync --mode incr              # 增量同步
+  meerkat serve                         # 定时同步 + 行情看板（http://127.0.0.1:8080）`,
+		Version:       version,
+		SilenceErrors: true,
+		SilenceUsage:  true,
+	}
+	root.SetVersionTemplate("meerkat {{.Version}}\n")
+	root.AddCommand(newSyncCmd(), newServeCmd(), newVersionCmd())
+	return root
+}
+
+func newVersionCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "version",
+		Short: "显示版本信息",
+		Args:  cobra.NoArgs,
+		Run: func(cmd *cobra.Command, args []string) {
+			fmt.Fprintln(cmd.OutOrStdout(), "meerkat", version)
+		},
+	}
+}
+
+func newSyncCmd() *cobra.Command {
+	var (
+		modeRaw     string
+		days        int
+		limit       int
+		codesRaw    string
+		concurrency int
+	)
+
+	cmd := &cobra.Command{
+		Use:   "sync",
+		Short: "同步日 K 数据",
+		Long:  "同步 A 股日 K 数据。full 模式覆盖最近 N 个交易日，incr 模式只补齐缺失区间。",
+		Example: `  meerkat sync --mode full --days 120
+  meerkat sync --mode incr --codes 600000,000001`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+			if !cmd.Flags().Changed("days") {
+				days = cfg.Days
+			}
+			if !cmd.Flags().Changed("concurrency") {
+				concurrency = cfg.Concurrency
+			}
+
+			mode, err := syncer.ParseMode(modeRaw)
+			if err != nil {
+				return err
+			}
+			cfg.Days = days
+			cfg.Concurrency = concurrency
+			if err := cfg.Validate(); err != nil {
+				return err
+			}
+
+			logger := newLogger(cfg.LogLevel)
+			slog.SetDefault(logger)
+
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+
+			opts := syncer.Options{
+				Mode:        mode,
+				Days:        days,
+				Limit:       limit,
+				Codes:       splitCodes(codesRaw),
+				Concurrency: concurrency,
+			}
+
+			summary, err := syncer.Run(ctx, cfg, opts, logger)
+			logger.Info("同步结束",
+				"mode", mode,
+				"total", summary.Total,
+				"ok", summary.Synced,
+				"empty", summary.Empty,
+				"failed", summary.Failed,
+				"bars", summary.Bars,
+				"duration", summary.Duration.Round(time.Millisecond))
+			return err
+		},
+	}
+
+	flags := cmd.Flags()
+	flags.StringVar(&modeRaw, "mode", "incr", "同步模式: full(全量) 或 incr(增量)")
+	flags.IntVar(&days, "days", 0, "全量同步的交易日数量（默认读取 SYNC_DAYS，未设置时为 120）")
+	flags.IntVar(&limit, "limit", 0, "仅同步前 N 只股票（调试用）")
+	flags.StringVar(&codesRaw, "codes", "", "仅同步指定代码，逗号分隔（调试用）")
+	flags.IntVar(&concurrency, "concurrency", 0, "并发数（默认读取 SYNC_CONCURRENCY，未设置时为 6）")
+	return cmd
+}
+
+func newServeCmd() *cobra.Command {
+	var (
+		cronSpec     string
+		days         int
+		limit        int
+		codesRaw     string
+		concurrency  int
+		initial      bool
+		skipHolidays bool
+		addr         string
+	)
+
+	cmd := &cobra.Command{
+		Use:   "serve",
+		Short: "启动定时同步与行情看板",
+		Long:  "启动 HTTP 行情看板，并按 cron 表达式定时执行增量同步。",
+		Example: `  meerkat serve
+  meerkat serve --addr 0.0.0.0:8080 --cron "0 18 * * 1-5"`,
+		Args: cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+			if !cmd.Flags().Changed("cron") {
+				cronSpec = cfg.Cron
+			}
+			if !cmd.Flags().Changed("days") {
+				days = cfg.Days
+			}
+			if !cmd.Flags().Changed("concurrency") {
+				concurrency = cfg.Concurrency
+			}
+			if !cmd.Flags().Changed("addr") {
+				addr = cfg.HTTPAddr
+			}
+
+			cfg.Days = days
+			cfg.Concurrency = concurrency
+			cfg.HTTPAddr = addr
+			if err := cfg.Validate(); err != nil {
+				return err
+			}
+			if _, err := cron.ParseStandard(cronSpec); err != nil {
+				return fmt.Errorf("cron 表达式无效 %q: %w", cronSpec, err)
+			}
+
+			loc, err := time.LoadLocation(cfg.Timezone)
+			if err != nil {
+				return err
+			}
+
+			logger := newLogger(cfg.LogLevel)
+			slog.SetDefault(logger)
+
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+
+			opts := syncer.Options{
+				Mode:        syncer.ModeIncr,
+				Days:        days,
+				Limit:       limit,
+				Codes:       splitCodes(codesRaw),
+				Concurrency: concurrency,
+			}
+
+			webStore, err := store.Open(ctx, cfg)
+			if err != nil {
+				return fmt.Errorf("初始化 Web 查询连接失败: %w", err)
+			}
+			defer webStore.Close(context.Background())
+
+			webServer, err := web.New(webStore, logger, loc)
+			if err != nil {
+				return err
+			}
+			httpServer := &http.Server{
+				Addr:              cfg.HTTPAddr,
+				Handler:           webServer.Handler(),
+				ReadHeaderTimeout: 5 * time.Second,
+				ReadTimeout:       15 * time.Second,
+				WriteTimeout:      30 * time.Second,
+				IdleTimeout:       60 * time.Second,
+			}
+			httpErr := make(chan error, 1)
+			go func() {
+				logger.Info("Web 服务已启动", "addr", cfg.HTTPAddr)
+				if serveErr := httpServer.ListenAndServe(); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+					httpErr <- serveErr
+				}
+			}()
+
+			probe := source.NewClient(cfg.Timeout, cfg.RateLimit)
+			var running atomic.Bool
+
+			run := func(trigger string) {
+				if !running.CompareAndSwap(false, true) {
+					logger.Warn("上一次同步尚未结束，跳过本次触发", "trigger", trigger)
+					return
+				}
+				defer running.Store(false)
+
+				runCtx, cancel := context.WithTimeout(ctx, 2*time.Hour)
+				defer cancel()
+
+				if skipHolidays {
+					latest, probeErr := probe.LatestTradingDate(runCtx, loc)
+					today := time.Now().In(loc).Format("2006-01-02")
+					if probeErr != nil {
+						logger.Warn("交易日探测失败，继续同步", "err", probeErr)
+					} else if latest != today {
+						logger.Info("非交易日，跳过同步", "latest", latest, "today", today, "trigger", trigger)
+						return
+					}
+				}
+
+				logger.Info("开始同步", "trigger", trigger, "mode", opts.Mode)
+				summary, runErr := syncer.Run(runCtx, cfg, opts, logger)
+				if runErr != nil {
+					logger.Error("同步失败",
+						"trigger", trigger, "err", runErr,
+						"total", summary.Total, "ok", summary.Synced, "empty", summary.Empty,
+						"failed", summary.Failed, "bars", summary.Bars,
+						"duration", summary.Duration.Round(time.Millisecond))
+					return
+				}
+				logger.Info("同步完成",
+					"trigger", trigger,
+					"total", summary.Total, "ok", summary.Synced, "empty", summary.Empty,
+					"bars", summary.Bars, "duration", summary.Duration.Round(time.Millisecond))
+			}
+
+			c := cron.New(cron.WithLocation(loc))
+			if _, err := c.AddFunc(cronSpec, func() { run("cron") }); err != nil {
+				return fmt.Errorf("注册定时任务失败: %w", err)
+			}
+			c.Start()
+
+			logger.Info("定时同步服务已启动",
+				"cron", cronSpec, "tz", cfg.Timezone, "initial", initial, "skip_holidays", skipHolidays)
+
+			if initial {
+				go run("startup")
+			}
+
+			var serveErr error
+			select {
+			case <-ctx.Done():
+			case serveErr = <-httpErr:
+				logger.Error("Web 服务异常退出", "err", serveErr)
+				stop()
+			}
+
+			shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			if err := httpServer.Shutdown(shutdownCtx); err != nil {
+				logger.Warn("Web 服务关闭超时", "err", err)
+			}
+			cancel()
+
+			stopCtx := c.Stop()
+			select {
+			case <-stopCtx.Done():
+			case <-time.After(30 * time.Second):
+				logger.Warn("等待运行中的任务退出超时")
+			}
+			logger.Info("服务已停止")
+			return serveErr
+		},
+	}
+
+	flags := cmd.Flags()
+	flags.StringVar(&cronSpec, "cron", "", "cron 表达式（默认读取 SYNC_CRON，未设置时为 0 18 * * 1-5）")
+	flags.IntVar(&days, "days", 0, "单只股票首次同步的交易日数量（默认读取 SYNC_DAYS，未设置时为 120）")
+	flags.IntVar(&limit, "limit", 0, "仅同步前 N 只股票（调试用）")
+	flags.StringVar(&codesRaw, "codes", "", "仅同步指定代码，逗号分隔（调试用）")
+	flags.IntVar(&concurrency, "concurrency", 0, "并发数（默认读取 SYNC_CONCURRENCY，未设置时为 6）")
+	flags.BoolVar(&initial, "initial", true, "启动时立即执行一次增量同步")
+	flags.BoolVar(&skipHolidays, "skip-holidays", true, "非交易日跳过同步")
+	flags.StringVar(&addr, "addr", "", "Web 服务监听地址（默认读取 HTTP_ADDR，未设置时为 127.0.0.1:8080）")
+	return cmd
+}
+
+func splitCodes(raw string) []string {
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, p := range parts {
+		p = strings.TrimSpace(p)
+		if p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func newLogger(level string) *slog.Logger {
+	var lv slog.Level
+	switch strings.ToLower(level) {
+	case "debug":
+		lv = slog.LevelDebug
+	case "warn":
+		lv = slog.LevelWarn
+	case "error":
+		lv = slog.LevelError
+	default:
+		lv = slog.LevelInfo
+	}
+	return slog.New(slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: lv}))
+}

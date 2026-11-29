@@ -1,0 +1,497 @@
+package store
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	surrealdb "github.com/surrealdb/surrealdb.go"
+	"github.com/surrealdb/surrealdb.go/pkg/models"
+
+	"github.com/eomecon/meerkat/internal/source"
+)
+
+// ErrNotFound 表示查询的记录不存在。
+var ErrNotFound = errors.New("记录不存在")
+
+const breadthSQL = `
+SELECT count() AS total,
+       math::sum(IF pct_change > 0 THEN 1 ELSE 0 END) AS up,
+       math::sum(IF pct_change < 0 THEN 1 ELSE 0 END) AS down,
+       math::sum(IF pct_change = 0 THEN 1 ELSE 0 END) AS flat,
+       math::sum(volume) AS volume
+FROM kline WHERE trade_date = $date GROUP ALL;
+`
+
+const gainersSQL = `
+SELECT code, close, change, pct_change, volume,
+       (SELECT name, symbol FROM stock WHERE code = $parent.code)[0] AS stock
+FROM kline
+WHERE trade_date = $date AND pct_change IS NOT NONE
+ORDER BY pct_change DESC
+LIMIT $limit;
+`
+
+const losersSQL = `
+SELECT code, close, change, pct_change, volume,
+       (SELECT name, symbol FROM stock WHERE code = $parent.code)[0] AS stock
+FROM kline
+WHERE trade_date = $date AND pct_change IS NOT NONE
+ORDER BY pct_change ASC
+LIMIT $limit;
+`
+
+// Mover 是涨跌幅榜中的一只股票。
+type Mover struct {
+	Code      string  `json:"code"`
+	Name      string  `json:"name"`
+	Symbol    string  `json:"symbol"`
+	Close     float64 `json:"close"`
+	Change    float64 `json:"change"`
+	PctChange float64 `json:"pct_change"`
+	Volume    int64   `json:"volume"`
+}
+
+// SyncError 是一条同步失败记录。
+type SyncError struct {
+	Code     string    `json:"code"`
+	LastDate string    `json:"last_date"`
+	Error    string    `json:"error"`
+	LastRun  time.Time `json:"-"`
+}
+
+// SyncSummary 汇总同步状态。
+type SyncSummary struct {
+	Total   int         `json:"total"`
+	OK      int         `json:"ok"`
+	Empty   int         `json:"empty"`
+	Error   int         `json:"error"`
+	LastRun time.Time   `json:"-"`
+	Errors  []SyncError `json:"errors"`
+}
+
+// Overview 是行情看板首页所需的聚合数据。
+type Overview struct {
+	LatestDate string      `json:"latest_date"`
+	StockCount int         `json:"stock_count"`
+	Covered    int         `json:"covered"`
+	Up         int         `json:"up"`
+	Down       int         `json:"down"`
+	Flat       int         `json:"flat"`
+	Volume     int64       `json:"volume"`
+	Sync       SyncSummary `json:"sync"`
+	Gainers    []Mover     `json:"gainers"`
+	Losers     []Mover     `json:"losers"`
+}
+
+// StockQuote 是股票列表中的一行，包含最近交易日的快照。
+type StockQuote struct {
+	Code      string   `json:"code"`
+	Symbol    string   `json:"symbol"`
+	Name      string   `json:"name"`
+	Market    string   `json:"market"`
+	TradeDate string   `json:"trade_date"`
+	Close     *float64 `json:"close"`
+	Change    *float64 `json:"change"`
+	PctChange *float64 `json:"pct_change"`
+	Volume    *int64   `json:"volume"`
+}
+
+// StockPage 是分页后的股票列表。
+type StockPage struct {
+	Total    int          `json:"total"`
+	Page     int          `json:"page"`
+	PageSize int          `json:"page_size"`
+	Items    []StockQuote `json:"items"`
+}
+
+// KlinePoint 是一根用于展示的日 K 线。
+type KlinePoint struct {
+	Date      string   `json:"date"`
+	Open      float64  `json:"open"`
+	High      float64  `json:"high"`
+	Low       float64  `json:"low"`
+	Close     float64  `json:"close"`
+	Volume    int64    `json:"volume"`
+	Change    *float64 `json:"change"`
+	PctChange *float64 `json:"pct_change"`
+}
+
+// KlineSeries 是某只股票的日 K 序列及基础信息。
+type KlineSeries struct {
+	Code   string       `json:"code"`
+	Symbol string       `json:"symbol"`
+	Name   string       `json:"name"`
+	Market string       `json:"market"`
+	Items  []KlinePoint `json:"items"`
+}
+
+// Overview 聚合市场概览、涨跌幅榜和同步状态。
+func (s *Store) Overview(ctx context.Context) (Overview, error) {
+	out := Overview{
+		Sync:    SyncSummary{Errors: []SyncError{}},
+		Gainers: []Mover{},
+		Losers:  []Mover{},
+	}
+
+	latest, err := s.latestTradeDate(ctx)
+	if err != nil {
+		return out, err
+	}
+	out.LatestDate = latest
+
+	type countRow struct {
+		Total int `json:"total"`
+	}
+	countRes, err := surrealdb.Query[[]countRow](ctx, s.db,
+		"SELECT count() AS total FROM stock GROUP ALL;", nil)
+	if err != nil {
+		return out, fmt.Errorf("统计股票数量失败: %w", err)
+	}
+	if len(*countRes) > 0 && len((*countRes)[0].Result) > 0 {
+		out.StockCount = (*countRes)[0].Result[0].Total
+	}
+
+	if latest != "" {
+		type breadthRow struct {
+			Total  int    `json:"total"`
+			Up     int    `json:"up"`
+			Down   int    `json:"down"`
+			Flat   int    `json:"flat"`
+			Volume uint64 `json:"volume"`
+		}
+		breadthRes, err := surrealdb.Query[[]breadthRow](ctx, s.db, breadthSQL,
+			map[string]any{"date": latest})
+		if err != nil {
+			return out, fmt.Errorf("统计涨跌分布失败: %w", err)
+		}
+		if len(*breadthRes) > 0 && len((*breadthRes)[0].Result) > 0 {
+			row := (*breadthRes)[0].Result[0]
+			out.Covered = row.Total
+			out.Up = row.Up
+			out.Down = row.Down
+			out.Flat = row.Flat
+			out.Volume = int64(row.Volume)
+		}
+
+		if out.Gainers, err = s.movers(ctx, gainersSQL, latest, 6); err != nil {
+			return out, err
+		}
+		if out.Losers, err = s.movers(ctx, losersSQL, latest, 6); err != nil {
+			return out, err
+		}
+	}
+
+	if out.Sync, err = s.loadSyncSummary(ctx); err != nil {
+		return out, err
+	}
+	return out, nil
+}
+
+// ListStocks 分页查询股票，并附带最近交易日的行情快照。
+func (s *Store) ListStocks(ctx context.Context, keyword string, page, pageSize int) (StockPage, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 50
+	}
+	out := StockPage{Page: page, PageSize: pageSize, Items: []StockQuote{}}
+
+	keyword = strings.TrimSpace(keyword)
+	where := ""
+	params := map[string]any{
+		"limit": pageSize,
+		"start": (page - 1) * pageSize,
+	}
+	if keyword != "" {
+		where = " WHERE code CONTAINS $q OR name CONTAINS $q"
+		params["q"] = keyword
+	}
+
+	type countRow struct {
+		Total int `json:"total"`
+	}
+	countRes, err := surrealdb.Query[[]countRow](ctx, s.db,
+		"SELECT count() AS total FROM stock"+where+" GROUP ALL;", params)
+	if err != nil {
+		return out, fmt.Errorf("统计股票列表失败: %w", err)
+	}
+	if len(*countRes) > 0 && len((*countRes)[0].Result) > 0 {
+		out.Total = (*countRes)[0].Result[0].Total
+	}
+	if out.Total == 0 {
+		return out, nil
+	}
+
+	type stockRow struct {
+		Code   string `json:"code"`
+		Symbol string `json:"symbol"`
+		Name   string `json:"name"`
+		Market string `json:"market"`
+	}
+	listRes, err := surrealdb.Query[[]stockRow](ctx, s.db,
+		"SELECT code, symbol, name, market FROM stock"+where+
+			" ORDER BY code LIMIT $limit START $start;", params)
+	if err != nil {
+		return out, fmt.Errorf("查询股票列表失败: %w", err)
+	}
+	if len(*listRes) == 0 {
+		return out, nil
+	}
+	stocks := (*listRes)[0].Result
+
+	index := make(map[string]int, len(stocks))
+	codes := make([]string, 0, len(stocks))
+	for _, st := range stocks {
+		index[st.Code] = len(out.Items)
+		codes = append(codes, st.Code)
+		out.Items = append(out.Items, StockQuote{
+			Code:   st.Code,
+			Symbol: st.Symbol,
+			Name:   st.Name,
+			Market: st.Market,
+		})
+	}
+
+	date, err := s.latestTradeDate(ctx)
+	if err != nil {
+		return out, err
+	}
+	if date == "" {
+		return out, nil
+	}
+
+	type quoteRow struct {
+		Code      string  `json:"code"`
+		TradeDate string  `json:"trade_date"`
+		Close     float64 `json:"close"`
+		Change    float64 `json:"change"`
+		PctChange float64 `json:"pct_change"`
+		Volume    int64   `json:"volume"`
+		HasChange bool    `json:"has_change"`
+		HasPct    bool    `json:"has_pct"`
+	}
+	quoteRes, err := surrealdb.Query[[]quoteRow](ctx, s.db, `
+		SELECT code, trade_date, close, change, pct_change, volume,
+		       change IS NOT NONE AS has_change,
+		       pct_change IS NOT NONE AS has_pct
+		FROM kline WHERE trade_date = $date AND code IN $codes;`,
+		map[string]any{"date": date, "codes": codes})
+	if err != nil {
+		return out, fmt.Errorf("查询最近行情失败: %w", err)
+	}
+	if len(*quoteRes) == 0 {
+		return out, nil
+	}
+	for _, q := range (*quoteRes)[0].Result {
+		i, ok := index[q.Code]
+		if !ok {
+			continue
+		}
+		item := &out.Items[i]
+		item.TradeDate = q.TradeDate
+		closePrice := q.Close
+		volume := q.Volume
+		item.Close = &closePrice
+		item.Volume = &volume
+		if q.HasChange {
+			change := q.Change
+			item.Change = &change
+		}
+		if q.HasPct {
+			pct := q.PctChange
+			item.PctChange = &pct
+		}
+	}
+	return out, nil
+}
+
+// Kline 查询某只股票最近 N 根日 K 线，按日期升序返回。
+func (s *Store) Kline(ctx context.Context, code string, days int) (KlineSeries, error) {
+	if days < 1 {
+		days = 120
+	}
+	out := KlineSeries{Items: []KlinePoint{}}
+
+	stockRes, err := surrealdb.Query[[]source.Stock](ctx, s.db,
+		"SELECT code, symbol, name, market FROM stock WHERE code = $code LIMIT 1;",
+		map[string]any{"code": code})
+	if err != nil {
+		return out, fmt.Errorf("查询股票信息失败: %w", err)
+	}
+	if len(*stockRes) == 0 || len((*stockRes)[0].Result) == 0 {
+		return out, ErrNotFound
+	}
+	st := (*stockRes)[0].Result[0]
+	out.Code = st.Code
+	out.Symbol = st.Symbol
+	out.Name = st.Name
+	out.Market = st.Market
+
+	type barRow struct {
+		TradeDate string  `json:"trade_date"`
+		Open      float64 `json:"open"`
+		High      float64 `json:"high"`
+		Low       float64 `json:"low"`
+		Close     float64 `json:"close"`
+		Volume    int64   `json:"volume"`
+		Change    float64 `json:"change"`
+		PctChange float64 `json:"pct_change"`
+		HasChange bool    `json:"has_change"`
+		HasPct    bool    `json:"has_pct"`
+	}
+	barRes, err := surrealdb.Query[[]barRow](ctx, s.db, `
+		SELECT trade_date, open, high, low, close, volume,
+		       change, pct_change,
+		       change IS NOT NONE AS has_change,
+		       pct_change IS NOT NONE AS has_pct
+		FROM kline WHERE code = $code ORDER BY trade_date DESC LIMIT $days;`,
+		map[string]any{"code": code, "days": days})
+	if err != nil {
+		return out, fmt.Errorf("查询 %s 日 K 线失败: %w", code, err)
+	}
+	if len(*barRes) == 0 {
+		return out, nil
+	}
+	rows := (*barRes)[0].Result
+	out.Items = make([]KlinePoint, 0, len(rows))
+	for i := len(rows) - 1; i >= 0; i-- {
+		row := rows[i]
+		point := KlinePoint{
+			Date:   row.TradeDate,
+			Open:   row.Open,
+			High:   row.High,
+			Low:    row.Low,
+			Close:  row.Close,
+			Volume: row.Volume,
+		}
+		if row.HasChange {
+			change := row.Change
+			point.Change = &change
+		}
+		if row.HasPct {
+			pct := row.PctChange
+			point.PctChange = &pct
+		}
+		out.Items = append(out.Items, point)
+	}
+	return out, nil
+}
+
+func (s *Store) latestTradeDate(ctx context.Context) (string, error) {
+	res, err := surrealdb.Query[[]string](ctx, s.db,
+		"SELECT VALUE trade_date FROM kline ORDER BY trade_date DESC LIMIT 1;", nil)
+	if err != nil {
+		return "", fmt.Errorf("查询最新交易日失败: %w", err)
+	}
+	if len(*res) == 0 || len((*res)[0].Result) == 0 {
+		return "", nil
+	}
+	return (*res)[0].Result[0], nil
+}
+
+func (s *Store) movers(ctx context.Context, sql, date string, limit int) ([]Mover, error) {
+	type moverRow struct {
+		Code      string  `json:"code"`
+		Close     float64 `json:"close"`
+		Change    float64 `json:"change"`
+		PctChange float64 `json:"pct_change"`
+		Volume    int64   `json:"volume"`
+		Stock     *struct {
+			Name   string `json:"name"`
+			Symbol string `json:"symbol"`
+		} `json:"stock"`
+	}
+
+	res, err := surrealdb.Query[[]moverRow](ctx, s.db, sql,
+		map[string]any{"date": date, "limit": limit})
+	if err != nil {
+		return nil, fmt.Errorf("查询涨跌幅榜失败: %w", err)
+	}
+	out := make([]Mover, 0, limit)
+	if len(*res) == 0 {
+		return out, nil
+	}
+	for _, row := range (*res)[0].Result {
+		mover := Mover{
+			Code:      row.Code,
+			Close:     row.Close,
+			Change:    row.Change,
+			PctChange: row.PctChange,
+			Volume:    row.Volume,
+		}
+		if row.Stock != nil {
+			mover.Name = row.Stock.Name
+			mover.Symbol = row.Stock.Symbol
+		}
+		if mover.Name == "" {
+			mover.Name = mover.Code
+		}
+		out = append(out, mover)
+	}
+	return out, nil
+}
+
+func (s *Store) loadSyncSummary(ctx context.Context) (SyncSummary, error) {
+	out := SyncSummary{Errors: []SyncError{}}
+
+	type statusRow struct {
+		Status string `json:"status"`
+		N      int    `json:"n"`
+	}
+	statusRes, err := surrealdb.Query[[]statusRow](ctx, s.db,
+		"SELECT status, count() AS n FROM sync_state GROUP BY status;", nil)
+	if err != nil {
+		return out, fmt.Errorf("统计同步状态失败: %w", err)
+	}
+	if len(*statusRes) > 0 {
+		for _, row := range (*statusRes)[0].Result {
+			switch row.Status {
+			case "ok":
+				out.OK = row.N
+			case "empty":
+				out.Empty = row.N
+			case "error":
+				out.Error = row.N
+			}
+			out.Total += row.N
+		}
+	}
+
+	lastRunRes, err := surrealdb.Query[[]models.CustomDateTime](ctx, s.db,
+		"SELECT VALUE last_run FROM sync_state ORDER BY last_run DESC LIMIT 1;", nil)
+	if err != nil {
+		return out, fmt.Errorf("查询最近同步时间失败: %w", err)
+	}
+	if len(*lastRunRes) > 0 && len((*lastRunRes)[0].Result) > 0 {
+		out.LastRun = (*lastRunRes)[0].Result[0].Time
+	}
+
+	type errRow struct {
+		Code     string                 `json:"code"`
+		LastDate string                 `json:"last_date"`
+		Error    string                 `json:"error"`
+		LastRun  models.CustomDateTime  `json:"last_run"`
+	}
+	errRes, err := surrealdb.Query[[]errRow](ctx, s.db, `
+		SELECT code, last_date, error, last_run
+		FROM sync_state WHERE status = "error"
+		ORDER BY last_run DESC LIMIT 20;`, nil)
+	if err != nil {
+		return out, fmt.Errorf("查询同步失败记录失败: %w", err)
+	}
+	if len(*errRes) > 0 {
+		for _, row := range (*errRes)[0].Result {
+			out.Errors = append(out.Errors, SyncError{
+				Code:     row.Code,
+				LastDate: row.LastDate,
+				Error:    row.Error,
+				LastRun:  row.LastRun.Time,
+			})
+		}
+	}
+	return out, nil
+}

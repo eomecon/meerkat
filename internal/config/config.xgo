@@ -1,0 +1,127 @@
+package config
+
+import (
+	"fmt"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Config 汇总服务运行所需的全部配置，全部可通过环境变量覆盖。
+type Config struct {
+	SurrealURL  string
+	SurrealUser string
+	SurrealPass string
+	SurrealNS   string
+	SurrealDB   string
+
+	Concurrency int
+	RateLimit   int
+	Timeout     time.Duration
+
+	Days     int
+	Cron     string
+	Timezone string
+	LogLevel string
+	HTTPAddr string
+}
+
+func Load() (Config, error) {
+	cfg := Config{
+		SurrealURL:  env("SURREAL_URL", "ws://127.0.0.1:8000"),
+		SurrealUser: env("SURREAL_USER", "root"),
+		SurrealPass: env("SURREAL_PASS", "root"),
+		SurrealNS:   env("SURREAL_NS", "meerkat"),
+		SurrealDB:   env("SURREAL_DB", "market"),
+		Cron:        env("SYNC_CRON", "0 18 * * 1-5"),
+		Timezone:    env("SYNC_TZ", "Asia/Shanghai"),
+		LogLevel:    env("LOG_LEVEL", "info"),
+		HTTPAddr:    env("HTTP_ADDR", "127.0.0.1:8080"),
+	}
+
+	var err error
+	if cfg.Concurrency, err = envInt("SYNC_CONCURRENCY", 6); err != nil {
+		return cfg, err
+	}
+	if cfg.RateLimit, err = envInt("SYNC_RATE_LIMIT", 10); err != nil {
+		return cfg, err
+	}
+	if cfg.Timeout, err = envDuration("SYNC_TIMEOUT", 15*time.Second); err != nil {
+		return cfg, err
+	}
+	if cfg.Days, err = envInt("SYNC_DAYS", 120); err != nil {
+		return cfg, err
+	}
+
+	if err := cfg.Validate(); err != nil {
+		return cfg, err
+	}
+	return cfg, nil
+}
+
+func (c Config) Validate() error {
+	u, err := url.Parse(c.SurrealURL)
+	if err != nil || (u.Scheme != "ws" && u.Scheme != "wss") || u.Host == "" {
+		return fmt.Errorf("SURREAL_URL 必须是 ws:// 或 wss:// 地址，当前为 %q", c.SurrealURL)
+	}
+	if c.SurrealNS == "" || c.SurrealDB == "" {
+		return fmt.Errorf("SURREAL_NS 和 SURREAL_DB 不能为空")
+	}
+	if c.Concurrency < 1 || c.Concurrency > 64 {
+		return fmt.Errorf("并发数必须在 1..64 之间，当前为 %d（SYNC_CONCURRENCY 或 --concurrency）", c.Concurrency)
+	}
+	if c.RateLimit < 0 || c.RateLimit > 1000 {
+		return fmt.Errorf("SYNC_RATE_LIMIT 必须在 0..1000 之间，当前为 %d", c.RateLimit)
+	}
+	if c.Timeout <= 0 {
+		return fmt.Errorf("SYNC_TIMEOUT 必须大于 0")
+	}
+	if c.Days < 1 || c.Days > 1000 {
+		return fmt.Errorf("同步交易日数量必须在 1..1000 之间，当前为 %d（SYNC_DAYS 或 --days）", c.Days)
+	}
+	if _, err := time.LoadLocation(c.Timezone); err != nil {
+		return fmt.Errorf("SYNC_TZ 无效: %w", err)
+	}
+	if strings.TrimSpace(c.HTTPAddr) == "" {
+		return fmt.Errorf("HTTP_ADDR 不能为空")
+	}
+	switch strings.ToLower(c.LogLevel) {
+	case "debug", "info", "warn", "error":
+	default:
+		return fmt.Errorf("LOG_LEVEL 必须是 debug/info/warn/error 之一，当前为 %q", c.LogLevel)
+	}
+	return nil
+}
+
+func env(key, def string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return def
+}
+
+func envInt(key string, def int) (int, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return def, nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%s 必须是整数: %w", key, err)
+	}
+	return v, nil
+}
+
+func envDuration(key string, def time.Duration) (time.Duration, error) {
+	raw := strings.TrimSpace(os.Getenv(key))
+	if raw == "" {
+		return def, nil
+	}
+	v, err := time.ParseDuration(raw)
+	if err != nil {
+		return 0, fmt.Errorf("%s 必须是合法时长（如 15s）: %w", key, err)
+	}
+	return v, nil
+}

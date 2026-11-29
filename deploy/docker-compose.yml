@@ -1,0 +1,23 @@
+services:
+  surrealdb:
+    image: surrealdb/surrealdb:v4.0.1
+    container_name: meerkat-surrealdb
+    command:
+      - start
+      - --log
+      - info
+      - --user
+      - root
+      - --pass
+      - root
+      - --bind
+      - 0.0.0.0:8000
+      - rocksdb:/data/meerkat.db
+    ports:
+      - "127.0.0.1:8000:8000"
+    volumes:
+      - surreal-data:/data
+    restart: unless-stopped
+
+volumes:
+  surreal-data:

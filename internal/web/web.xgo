@@ -1,0 +1,324 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/eomecon/meerkat/internal/store"
+	"github.com/eomecon/meerkat/internal/web/assets"
+)
+
+const contentSecurityPolicy = "default-src 'self'; " +
+	"script-src 'self'; " +
+	"style-src 'self' 'unsafe-inline'; " +
+	"img-src 'self' data:; " +
+	"font-src 'self'; " +
+	"connect-src 'self'; " +
+	"object-src 'none'; " +
+	"base-uri 'none'; " +
+	"frame-ancestors 'none'; " +
+	"form-action 'none'"
+
+// DataStore 是 Web 层依赖的只读查询接口。
+type DataStore interface {
+	Overview(ctx context.Context) (store.Overview, error)
+	ListStocks(ctx context.Context, keyword string, page, pageSize int) (store.StockPage, error)
+	Kline(ctx context.Context, code string, days int) (store.KlineSeries, error)
+}
+
+// Server 提供行情看板的 HTTP API 和静态页面。
+type Server struct {
+	store   DataStore
+	log     *slog.Logger
+	loc     *time.Location
+	handler http.Handler
+}
+
+func New(st DataStore, logger *slog.Logger, loc *time.Location) (*Server, error) {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if loc == nil {
+		loc = time.Local
+	}
+
+	staticFS, err := fs.Sub(assets.FS, "static")
+	if err != nil {
+		return nil, fmt.Errorf("加载静态资源失败: %w", err)
+	}
+
+	s := &Server{store: st, log: logger, loc: loc}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/health", s.handleHealth)
+	mux.HandleFunc("/api/overview", s.handleOverview)
+	mux.HandleFunc("/api/stocks", s.handleStocks)
+	mux.HandleFunc("/api/kline", s.handleKline)
+	mux.HandleFunc("/api/", func(w http.ResponseWriter, r *http.Request) {
+		writeError(w, http.StatusNotFound, "接口不存在")
+	})
+	mux.Handle("/", http.FileServer(http.FS(staticFS)))
+
+	s.handler = securityHeaders(mux)
+	return s, nil
+}
+
+func (s *Server) Handler() http.Handler {
+	return s.handler
+}
+
+type overviewResponse struct {
+	LatestDate string              `json:"latest_date"`
+	StockCount int                 `json:"stock_count"`
+	Covered    int                 `json:"covered"`
+	Up         int                 `json:"up"`
+	Down       int                 `json:"down"`
+	Flat       int                 `json:"flat"`
+	Volume     int64               `json:"volume"`
+	Sync       syncResponse        `json:"sync"`
+	Gainers    []store.Mover       `json:"gainers"`
+	Losers     []store.Mover       `json:"losers"`
+}
+
+type syncResponse struct {
+	Total   int                 `json:"total"`
+	OK      int                 `json:"ok"`
+	Empty   int                 `json:"empty"`
+	Error   int                 `json:"error"`
+	LastRun string              `json:"last_run"`
+	Errors  []syncErrorResponse `json:"errors"`
+}
+
+type syncErrorResponse struct {
+	Code     string `json:"code"`
+	LastDate string `json:"last_date"`
+	Error    string `json:"error"`
+	LastRun  string `json:"last_run"`
+}
+
+func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
+	if !requireGET(w, r) {
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+}
+
+func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
+	if !requireGET(w, r) {
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 12*time.Second)
+	defer cancel()
+
+	data, err := s.store.Overview(ctx)
+	if err != nil {
+		s.log.Error("查询行情概览失败", "err", err)
+		writeError(w, http.StatusInternalServerError, "查询行情概览失败")
+		return
+	}
+
+	syncErrors := make([]syncErrorResponse, 0, len(data.Sync.Errors))
+	for _, item := range data.Sync.Errors {
+		syncErrors = append(syncErrors, syncErrorResponse{
+			Code:     item.Code,
+			LastDate: item.LastDate,
+			Error:    item.Error,
+			LastRun:  s.formatTime(item.LastRun),
+		})
+	}
+	gainers := data.Gainers
+	if gainers == nil {
+		gainers = []store.Mover{}
+	}
+	losers := data.Losers
+	if losers == nil {
+		losers = []store.Mover{}
+	}
+
+	writeJSON(w, http.StatusOK, overviewResponse{
+		LatestDate: data.LatestDate,
+		StockCount: data.StockCount,
+		Covered:    data.Covered,
+		Up:         data.Up,
+		Down:       data.Down,
+		Flat:       data.Flat,
+		Volume:     data.Volume,
+		Sync: syncResponse{
+			Total:   data.Sync.Total,
+			OK:      data.Sync.OK,
+			Empty:   data.Sync.Empty,
+			Error:   data.Sync.Error,
+			LastRun: s.formatTime(data.Sync.LastRun),
+			Errors:  syncErrors,
+		},
+		Gainers: gainers,
+		Losers:  losers,
+	})
+}
+
+func (s *Server) handleStocks(w http.ResponseWriter, r *http.Request) {
+	if !requireGET(w, r) {
+		return
+	}
+
+	keyword := strings.TrimSpace(r.URL.Query().Get("q"))
+	if utf8.RuneCountInString(keyword) > 40 {
+		writeError(w, http.StatusBadRequest, "搜索关键词不能超过 40 个字符")
+		return
+	}
+	page, err := intParam(r, "page", 1, 1, 100000)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	pageSize, err := intParam(r, "page_size", 50, 10, 200)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+
+	data, err := s.store.ListStocks(ctx, keyword, page, pageSize)
+	if err != nil {
+		s.log.Error("查询股票列表失败", "err", err, "q", keyword, "page", page)
+		writeError(w, http.StatusInternalServerError, "查询股票列表失败")
+		return
+	}
+	if data.Items == nil {
+		data.Items = []store.StockQuote{}
+	}
+	writeJSON(w, http.StatusOK, data)
+}
+
+func (s *Server) handleKline(w http.ResponseWriter, r *http.Request) {
+	if !requireGET(w, r) {
+		return
+	}
+
+	code, ok := normalizeCode(r.URL.Query().Get("code"))
+	if !ok {
+		writeError(w, http.StatusBadRequest, "code 必须是 6 位股票代码，如 600000")
+		return
+	}
+	days, err := intParam(r, "days", 120, 1, 700)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+
+	ctx, cancel := context.WithTimeout(r.Context(), 8*time.Second)
+	defer cancel()
+
+	data, err := s.store.Kline(ctx, code, days)
+	if errors.Is(err, store.ErrNotFound) {
+		writeError(w, http.StatusNotFound, "股票不存在")
+		return
+	}
+	if err != nil {
+		s.log.Error("查询 K 线失败", "err", err, "code", code, "days", days)
+		writeError(w, http.StatusInternalServerError, "查询 K 线失败")
+		return
+	}
+	if data.Items == nil {
+		data.Items = []store.KlinePoint{}
+	}
+	writeJSON(w, http.StatusOK, data)
+}
+
+func (s *Server) formatTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.In(s.loc).Format("2006-01-02 15:04:05")
+}
+
+func normalizeCode(raw string) (string, bool) {
+	raw = strings.ToLower(strings.TrimSpace(raw))
+	if len(raw) == 8 {
+		switch raw[:2] {
+		case "sh", "sz", "bj":
+			raw = raw[2:]
+		default:
+			return "", false
+		}
+	}
+	if len(raw) != 6 {
+		return "", false
+	}
+	for i := 0; i < len(raw); i++ {
+		if raw[i] < '0' || raw[i] > '9' {
+			return "", false
+		}
+	}
+	return raw, true
+}
+
+func intParam(r *http.Request, name string, def, min, max int) (int, error) {
+	raw := strings.TrimSpace(r.URL.Query().Get(name))
+	if raw == "" {
+		return def, nil
+	}
+	v, err := strconv.Atoi(raw)
+	if err != nil || v < min || v > max {
+		return 0, fmt.Errorf("%s 必须是 %d..%d 之间的整数", name, min, max)
+	}
+	return v, nil
+}
+
+func requireGET(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method == http.MethodGet {
+		return true
+	}
+	w.Header().Set("Allow", http.MethodGet)
+	writeError(w, http.StatusMethodNotAllowed, "只支持 GET 请求")
+	return false
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("X-Frame-Options", "DENY")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("Content-Security-Policy", contentSecurityPolicy)
+		if strings.HasPrefix(r.URL.Path, "/api/") {
+			h.Set("Cache-Control", "no-store")
+		} else {
+			h.Set("Cache-Control", "no-cache")
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+type errorResponse struct {
+	Error string `json:"error"`
+}
+
+func writeError(w http.ResponseWriter, status int, message string) {
+	writeJSON(w, status, errorResponse{Error: message})
+}
+
+func writeJSON(w http.ResponseWriter, status int, value any) {
+	body, err := json.Marshal(value)
+	if err != nil {
+		w.Header().Set("Content-Type", "application/json; charset=utf-8")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(`{"error":"响应编码失败"}`))
+		return
+	}
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(status)
+	_, _ = w.Write(body)
+	_, _ = w.Write([]byte("\n"))
+}

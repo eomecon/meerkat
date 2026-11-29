@@ -1,0 +1,4 @@
+/bin/
+xgo_autogen.go
+.env
+.DS_Store

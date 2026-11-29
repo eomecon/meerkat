@@ -1,0 +1,260 @@
+package store
+
+import (
+	"context"
+	"fmt"
+
+	surrealdb "github.com/surrealdb/surrealdb.go"
+
+	"github.com/eomecon/meerkat/internal/config"
+	"github.com/eomecon/meerkat/internal/source"
+)
+
+const schemaSQL = `
+DEFINE TABLE IF NOT EXISTS stock SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS code ON stock TYPE string;
+DEFINE FIELD IF NOT EXISTS symbol ON stock TYPE string;
+DEFINE FIELD IF NOT EXISTS name ON stock TYPE string;
+DEFINE FIELD IF NOT EXISTS market ON stock TYPE string;
+DEFINE FIELD IF NOT EXISTS updated_at ON stock TYPE datetime DEFAULT time::now();
+
+DEFINE TABLE IF NOT EXISTS kline SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS code ON kline TYPE string;
+DEFINE FIELD IF NOT EXISTS trade_date ON kline TYPE string;
+DEFINE FIELD IF NOT EXISTS open ON kline TYPE number;
+DEFINE FIELD IF NOT EXISTS high ON kline TYPE number;
+DEFINE FIELD IF NOT EXISTS low ON kline TYPE number;
+DEFINE FIELD IF NOT EXISTS close ON kline TYPE number;
+DEFINE FIELD IF NOT EXISTS volume ON kline TYPE number;
+DEFINE FIELD IF NOT EXISTS change ON kline TYPE option<number>;
+DEFINE FIELD IF NOT EXISTS pct_change ON kline TYPE option<number>;
+DEFINE FIELD IF NOT EXISTS updated_at ON kline TYPE datetime DEFAULT time::now();
+DEFINE INDEX IF NOT EXISTS kline_code_date ON kline FIELDS code, trade_date;
+DEFINE INDEX IF NOT EXISTS kline_trade_date ON kline FIELDS trade_date;
+
+DEFINE TABLE IF NOT EXISTS sync_state SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS code ON sync_state TYPE string;
+DEFINE FIELD IF NOT EXISTS last_date ON sync_state TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS last_count ON sync_state TYPE int DEFAULT 0;
+DEFINE FIELD IF NOT EXISTS status ON sync_state TYPE string;
+DEFINE FIELD IF NOT EXISTS error ON sync_state TYPE option<string>;
+DEFINE FIELD IF NOT EXISTS last_run ON sync_state TYPE datetime DEFAULT time::now();
+`
+
+const upsertStockSQL = `
+INSERT INTO stock $rows ON DUPLICATE KEY UPDATE
+  symbol = $input.symbol,
+  name = $input.name,
+  market = $input.market,
+  updated_at = time::now();
+`
+
+const upsertKlineSQL = `
+INSERT INTO kline $rows ON DUPLICATE KEY UPDATE
+  open = $input.open,
+  high = $input.high,
+  low = $input.low,
+  close = $input.close,
+  volume = $input.volume,
+  change = $input.change,
+  pct_change = $input.pct_change,
+  updated_at = time::now();
+`
+
+const upsertStateSQL = `
+INSERT INTO sync_state $rows ON DUPLICATE KEY UPDATE
+  last_date = $input.last_date,
+  last_count = $input.last_count,
+  status = $input.status,
+  error = $input.error,
+  last_run = time::now();
+`
+
+// KlineRow 是待写入 kline 表的一行数据，Change/PctChange 未知时为 nil。
+type KlineRow struct {
+	Date      string
+	Open      float64
+	High      float64
+	Low       float64
+	Close     float64
+	Volume    int64
+	Change    *float64
+	PctChange *float64
+}
+
+// SyncState 记录每只股票最近一次同步结果。
+type SyncState struct {
+	Code      string `json:"code"`
+	LastDate  string `json:"last_date"`
+	LastCount int    `json:"last_count"`
+	Status    string `json:"status"`
+	Error     string `json:"error"`
+}
+
+type Store struct {
+	db *surrealdb.DB
+}
+
+func Open(ctx context.Context, cfg config.Config) (*Store, error) {
+	db, err := surrealdb.FromEndpointURLString(ctx, cfg.SurrealURL)
+	if err != nil {
+		return nil, fmt.Errorf("连接 SurrealDB 失败: %w", err)
+	}
+
+	if _, err := db.SignIn(ctx, &surrealdb.Auth{
+		Username: cfg.SurrealUser,
+		Password: cfg.SurrealPass,
+	}); err != nil {
+		db.Close(ctx)
+		return nil, fmt.Errorf("SurrealDB 登录失败: %w", err)
+	}
+	if err := db.Use(ctx, cfg.SurrealNS, cfg.SurrealDB); err != nil {
+		db.Close(ctx)
+		return nil, fmt.Errorf("选择 SurrealDB 命名空间/数据库失败: %w", err)
+	}
+
+	return &Store{db: db}, nil
+}
+
+func (s *Store) Close(ctx context.Context) error {
+	return s.db.Close(ctx)
+}
+
+// EnsureSchema 幂等地创建表、字段和索引。
+func (s *Store) EnsureSchema(ctx context.Context) error {
+	if _, err := surrealdb.Query[any](ctx, s.db, schemaSQL, nil); err != nil {
+		return fmt.Errorf("初始化 SurrealDB 表结构失败: %w", err)
+	}
+	return nil
+}
+
+// UpsertStocks 批量写入/更新股票基础信息。
+func (s *Store) UpsertStocks(ctx context.Context, stocks []source.Stock) error {
+	const chunkSize = 500
+
+	for start := 0; start < len(stocks); start += chunkSize {
+		end := start + chunkSize
+		if end > len(stocks) {
+			end = len(stocks)
+		}
+		rows := make([]map[string]any, 0, end-start)
+		for _, st := range stocks[start:end] {
+			rows = append(rows, map[string]any{
+				"id":     st.Code,
+				"code":   st.Code,
+				"symbol": st.Symbol,
+				"name":   st.Name,
+				"market": st.Market,
+			})
+		}
+		if _, err := surrealdb.Query[any](ctx, s.db, upsertStockSQL, map[string]any{"rows": rows}); err != nil {
+			return fmt.Errorf("写入股票列表失败: %w", err)
+		}
+	}
+	return nil
+}
+
+// UpsertBars 批量写入/更新某只股票的日 K 线，并更新同步状态。
+func (s *Store) UpsertBars(ctx context.Context, code string, rows []KlineRow, state SyncState) error {
+	const chunkSize = 200
+
+	for start := 0; start < len(rows); start += chunkSize {
+		end := start + chunkSize
+		if end > len(rows) {
+			end = len(rows)
+		}
+		batch := make([]map[string]any, 0, end-start)
+		for _, r := range rows[start:end] {
+			batch = append(batch, klineRowMap(code, r))
+		}
+		if _, err := surrealdb.Query[any](ctx, s.db, upsertKlineSQL, map[string]any{"rows": batch}); err != nil {
+			return fmt.Errorf("写入 %s 日 K 线失败: %w", code, err)
+		}
+	}
+
+	if err := s.SaveState(ctx, state); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (s *Store) SaveState(ctx context.Context, state SyncState) error {
+	row := map[string]any{
+		"id":         state.Code,
+		"code":       state.Code,
+		"last_count": state.LastCount,
+		"status":     state.Status,
+	}
+	if state.LastDate != "" {
+		row["last_date"] = state.LastDate
+	}
+	if state.Error != "" {
+		row["error"] = truncate(state.Error, 500)
+	}
+
+	if _, err := surrealdb.Query[any](ctx, s.db, upsertStateSQL, map[string]any{
+		"rows": []map[string]any{row},
+	}); err != nil {
+		return fmt.Errorf("更新 %s 同步状态失败: %w", state.Code, err)
+	}
+	return nil
+}
+
+// LoadStates 一次性载入所有股票的同步状态。
+func (s *Store) LoadStates(ctx context.Context) (map[string]SyncState, error) {
+	res, err := surrealdb.Query[[]SyncState](ctx, s.db,
+		"SELECT code, last_date, last_count, status FROM sync_state;", nil)
+	if err != nil {
+		return nil, fmt.Errorf("读取同步状态失败: %w", err)
+	}
+
+	out := make(map[string]SyncState)
+	if len(*res) == 0 {
+		return out, nil
+	}
+	for _, st := range (*res)[0].Result {
+		out[st.Code] = st
+	}
+	return out, nil
+}
+
+// LastTradeDate 查询某只股票已入库的最近交易日，索引 (code, trade_date) 支撑。
+func (s *Store) LastTradeDate(ctx context.Context, code string) (string, error) {
+	res, err := surrealdb.Query[[]string](ctx, s.db,
+		"SELECT VALUE trade_date FROM kline WHERE code = $code ORDER BY trade_date DESC LIMIT 1;",
+		map[string]any{"code": code})
+	if err != nil {
+		return "", fmt.Errorf("查询 %s 最近交易日失败: %w", code, err)
+	}
+	if len(*res) == 0 || len((*res)[0].Result) == 0 {
+		return "", nil
+	}
+	return (*res)[0].Result[0], nil
+}
+
+func klineRowMap(code string, r KlineRow) map[string]any {
+	row := map[string]any{
+		"id":         code + "_" + r.Date,
+		"code":       code,
+		"trade_date": r.Date,
+		"open":       r.Open,
+		"high":       r.High,
+		"low":        r.Low,
+		"close":      r.Close,
+		"volume":     r.Volume,
+	}
+	if r.Change != nil {
+		row["change"] = *r.Change
+	}
+	if r.PctChange != nil {
+		row["pct_change"] = *r.PctChange
+	}
+	return row
+}
+
+func truncate(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}

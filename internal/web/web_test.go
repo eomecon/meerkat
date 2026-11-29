@@ -1,0 +1,444 @@
+package web
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/eomecon/meerkat/internal/store"
+)
+
+type fakeStore struct {
+	overview    store.Overview
+	overviewErr error
+	page        store.StockPage
+	pageErr     error
+	series      store.KlineSeries
+	klineErr    error
+
+	gotKeyword  string
+	gotPage     int
+	gotPageSize int
+	gotCode     string
+	gotDays     int
+}
+
+func (f *fakeStore) Overview(context.Context) (store.Overview, error) {
+	return f.overview, f.overviewErr
+}
+
+func (f *fakeStore) ListStocks(_ context.Context, keyword string, page, pageSize int) (store.StockPage, error) {
+	f.gotKeyword = keyword
+	f.gotPage = page
+	f.gotPageSize = pageSize
+	return f.page, f.pageErr
+}
+
+func (f *fakeStore) Kline(_ context.Context, code string, days int) (store.KlineSeries, error) {
+	f.gotCode = code
+	f.gotDays = days
+	return f.series, f.klineErr
+}
+
+func newTestServer(t *testing.T, st DataStore) *Server {
+	t.Helper()
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	server, err := New(st, logger, time.FixedZone("CST", 8*60*60))
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	return server
+}
+
+func doRequest(t *testing.T, server *Server, method, target string) *httptest.ResponseRecorder {
+	t.Helper()
+	req := httptest.NewRequest(method, target, nil)
+	rec := httptest.NewRecorder()
+	server.Handler().ServeHTTP(rec, req)
+	return rec
+}
+
+func decodeJSON(t *testing.T, rec *httptest.ResponseRecorder, out any) {
+	t.Helper()
+	if ct := rec.Header().Get("Content-Type"); ct != "application/json; charset=utf-8" {
+		t.Fatalf("Content-Type = %q", ct)
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
+		t.Fatalf("decode response %q: %v", rec.Body.String(), err)
+	}
+}
+
+func ptr[T any](v T) *T {
+	return &v
+}
+
+func TestOverviewEndpoint(t *testing.T) {
+	lastRun := time.Date(2026, 11, 29, 1, 3, 29, 0, time.UTC)
+	st := &fakeStore{overview: store.Overview{
+		LatestDate: "2026-11-27",
+		StockCount: 5580,
+		Covered:    5575,
+		Up:         5380,
+		Down:       182,
+		Flat:       13,
+		Volume:     7668551580,
+		Sync: store.SyncSummary{
+			Total:   5580,
+			OK:      5575,
+			Empty:   3,
+			Error:   2,
+			LastRun: lastRun,
+			Errors: []store.SyncError{{
+				Code:     "000001",
+				LastDate: "2026-11-26",
+				Error:    "请求超时",
+				LastRun:  lastRun,
+			}},
+		},
+		Gainers: []store.Mover{{Code: "920298", Name: "腾信精密", Symbol: "bj920298", Close: 93.08, Change: 21.48, PctChange: 30, Volume: 40041}},
+		Losers:  []store.Mover{{Code: "001219", Name: "青岛食品", Symbol: "sz001219", Close: 17.39, Change: -1.93, PctChange: -9.9896, Volume: 12345}},
+	}}
+	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/overview")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q", got)
+	}
+	if got := rec.Header().Get("X-Frame-Options"); got != "DENY" {
+		t.Fatalf("X-Frame-Options = %q", got)
+	}
+	if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "default-src 'self'") {
+		t.Fatalf("unexpected CSP: %q", got)
+	}
+
+	var body struct {
+		LatestDate string        `json:"latest_date"`
+		StockCount int           `json:"stock_count"`
+		Covered    int           `json:"covered"`
+		Up         int           `json:"up"`
+		Down       int           `json:"down"`
+		Flat       int           `json:"flat"`
+		Volume     int64         `json:"volume"`
+		Sync       syncResponse  `json:"sync"`
+		Gainers    []store.Mover `json:"gainers"`
+		Losers     []store.Mover `json:"losers"`
+	}
+	decodeJSON(t, rec, &body)
+
+	if body.LatestDate != "2026-11-27" || body.StockCount != 5580 || body.Covered != 5575 {
+		t.Fatalf("unexpected overview: %+v", body)
+	}
+	if body.Up != 5380 || body.Down != 182 || body.Flat != 13 || body.Volume != 7668551580 {
+		t.Fatalf("unexpected breadth: %+v", body)
+	}
+	if body.Sync.LastRun != "2026-11-29 09:03:29" {
+		t.Fatalf("sync last_run = %q", body.Sync.LastRun)
+	}
+	if len(body.Sync.Errors) != 1 || body.Sync.Errors[0].Code != "000001" {
+		t.Fatalf("unexpected sync errors: %+v", body.Sync.Errors)
+	}
+	if body.Sync.Errors[0].LastRun != "2026-11-29 09:03:29" {
+		t.Fatalf("sync error last_run = %q", body.Sync.Errors[0].LastRun)
+	}
+	if len(body.Gainers) != 1 || body.Gainers[0].PctChange != 30 {
+		t.Fatalf("unexpected gainers: %+v", body.Gainers)
+	}
+	if len(body.Losers) != 1 || body.Losers[0].Code != "001219" {
+		t.Fatalf("unexpected losers: %+v", body.Losers)
+	}
+}
+
+func TestOverviewNilListsEncodeAsArrays(t *testing.T) {
+	st := &fakeStore{overview: store.Overview{LatestDate: "2026-11-27"}}
+	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/overview")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`"gainers":[]`, `"losers":[]`, `"errors":[]`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("body missing %s: %s", want, body)
+		}
+	}
+}
+
+func TestOverviewStoreError(t *testing.T) {
+	st := &fakeStore{overviewErr: errors.New("boom")}
+	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/overview")
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	var body errorResponse
+	decodeJSON(t, rec, &body)
+	if body.Error != "查询行情概览失败" {
+		t.Fatalf("error = %q", body.Error)
+	}
+}
+
+func TestOverviewRejectsNonGET(t *testing.T) {
+	rec := doRequest(t, newTestServer(t, &fakeStore{}), http.MethodPost, "/api/overview")
+	if rec.Code != http.StatusMethodNotAllowed {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if got := rec.Header().Get("Allow"); got != http.MethodGet {
+		t.Fatalf("Allow = %q", got)
+	}
+}
+
+func TestStocksEndpoint(t *testing.T) {
+	st := &fakeStore{page: store.StockPage{
+		Total:    5580,
+		Page:     2,
+		PageSize: 50,
+		Items: []store.StockQuote{{
+			Code:      "000099",
+			Symbol:    "sz000099",
+			Name:      "中信海直",
+			Market:    "sz",
+			TradeDate: "2026-11-27",
+			Close:     ptr(12.34),
+			Change:    ptr(-0.56),
+			PctChange: ptr(-4.34),
+			Volume:    ptr(int64(123456)),
+		}},
+	}}
+	rec := doRequest(t, newTestServer(t, st), http.MethodGet,
+		"/api/stocks?q=%E5%B9%B3%E5%AE%89&page=2&page_size=50")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if st.gotKeyword != "平安" || st.gotPage != 2 || st.gotPageSize != 50 {
+		t.Fatalf("store args = %q %d %d", st.gotKeyword, st.gotPage, st.gotPageSize)
+	}
+
+	var body store.StockPage
+	decodeJSON(t, rec, &body)
+	if body.Total != 5580 || body.Page != 2 || len(body.Items) != 1 {
+		t.Fatalf("unexpected page: %+v", body)
+	}
+	item := body.Items[0]
+	if item.Code != "000099" || item.Name != "中信海直" || item.Market != "sz" {
+		t.Fatalf("unexpected item: %+v", item)
+	}
+	if item.Close == nil || *item.Close != 12.34 || item.PctChange == nil || *item.PctChange != -4.34 {
+		t.Fatalf("unexpected quote: %+v", item)
+	}
+	if item.Volume == nil || *item.Volume != 123456 {
+		t.Fatalf("unexpected volume: %+v", item.Volume)
+	}
+}
+
+func TestStocksValidation(t *testing.T) {
+	longQuery := url.QueryEscape(strings.Repeat("中", 41))
+	cases := []struct {
+		name   string
+		target string
+	}{
+		{"page_size too small", "/api/stocks?page_size=3"},
+		{"page_size too large", "/api/stocks?page_size=201"},
+		{"page zero", "/api/stocks?page=0"},
+		{"page not number", "/api/stocks?page=abc"},
+		{"query too long", "/api/stocks?q=" + longQuery},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			st := &fakeStore{}
+			rec := doRequest(t, newTestServer(t, st), http.MethodGet, tc.target)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			if st.gotPage != 0 {
+				t.Fatalf("store should not be called")
+			}
+		})
+	}
+}
+
+func TestStocksNilItemsEncodeAsArray(t *testing.T) {
+	st := &fakeStore{page: store.StockPage{Total: 0, Page: 1, PageSize: 50}}
+	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/stocks?page_size=50")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if !strings.Contains(rec.Body.String(), `"items":[]`) {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+
+func TestKlineEndpoint(t *testing.T) {
+	st := &fakeStore{series: store.KlineSeries{
+		Code:   "600000",
+		Symbol: "sh600000",
+		Name:   "浦发银行",
+		Market: "sh",
+		Items: []store.KlinePoint{{
+			Date:      "2026-11-27",
+			Open:      10.69,
+			High:      10.72,
+			Low:       10.44,
+			Close:     10.55,
+			Volume:    798730,
+			Change:    ptr(-0.17),
+			PctChange: ptr(-1.5858),
+		}},
+	}}
+	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/kline?code=sh600000&days=60")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if st.gotCode != "600000" || st.gotDays != 60 {
+		t.Fatalf("store args = %q %d", st.gotCode, st.gotDays)
+	}
+
+	var body store.KlineSeries
+	decodeJSON(t, rec, &body)
+	if body.Code != "600000" || body.Name != "浦发银行" || len(body.Items) != 1 {
+		t.Fatalf("unexpected series: %+v", body)
+	}
+	if body.Items[0].Close != 10.55 || body.Items[0].Volume != 798730 {
+		t.Fatalf("unexpected point: %+v", body.Items[0])
+	}
+}
+
+func TestKlineDefaults(t *testing.T) {
+	st := &fakeStore{series: store.KlineSeries{Code: "600000"}}
+	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/kline?code=600000")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if st.gotDays != 120 {
+		t.Fatalf("days = %d", st.gotDays)
+	}
+	if !strings.Contains(rec.Body.String(), `"items":[]`) {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+
+func TestKlineErrors(t *testing.T) {
+	t.Run("not found", func(t *testing.T) {
+		st := &fakeStore{klineErr: store.ErrNotFound}
+		rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/kline?code=999999")
+		if rec.Code != http.StatusNotFound {
+			t.Fatalf("status = %d", rec.Code)
+		}
+		var body errorResponse
+		decodeJSON(t, rec, &body)
+		if body.Error != "股票不存在" {
+			t.Fatalf("error = %q", body.Error)
+		}
+	})
+
+	t.Run("store failure", func(t *testing.T) {
+		st := &fakeStore{klineErr: errors.New("boom")}
+		rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/kline?code=600000")
+		if rec.Code != http.StatusInternalServerError {
+			t.Fatalf("status = %d", rec.Code)
+		}
+	})
+}
+
+func TestKlineValidation(t *testing.T) {
+	cases := []string{
+		"/api/kline",
+		"/api/kline?code=abc",
+		"/api/kline?code=6000000",
+		"/api/kline?code=xx600000",
+		"/api/kline?code=600000&days=0",
+		"/api/kline?code=600000&days=701",
+	}
+	for _, target := range cases {
+		t.Run(target, func(t *testing.T) {
+			st := &fakeStore{}
+			rec := doRequest(t, newTestServer(t, st), http.MethodGet, target)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			if st.gotCode != "" {
+				t.Fatalf("store should not be called")
+			}
+		})
+	}
+}
+
+func TestNormalizeCode(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+		ok   bool
+	}{
+		{"600000", "600000", true},
+		{"sh600000", "600000", true},
+		{"SZ000001", "000001", true},
+		{"bj920000", "920000", true},
+		{" 600000 ", "600000", true},
+		{"", "", false},
+		{"60000", "", false},
+		{"6000000", "", false},
+		{"xx600000", "", false},
+		{"60000a", "", false},
+		{"sh60000", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := normalizeCode(tc.in)
+		if got != tc.want || ok != tc.ok {
+			t.Fatalf("normalizeCode(%q) = %q, %v; want %q, %v", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestHealthAndStatic(t *testing.T) {
+	server := newTestServer(t, &fakeStore{})
+
+	rec := doRequest(t, server, http.MethodGet, "/api/health")
+	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"status":"ok"}` {
+		t.Fatalf("health = %d %s", rec.Code, rec.Body.String())
+	}
+
+	rec = doRequest(t, server, http.MethodGet, "/")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("index status = %d", rec.Code)
+	}
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "text/html") {
+		t.Fatalf("index Content-Type = %q", ct)
+	}
+	index := rec.Body.String()
+	for _, want := range []string{"Meerkat", "/app.js", "/style.css", "/vendor/echarts.min.js"} {
+		if !strings.Contains(index, want) {
+			t.Fatalf("index missing %q", want)
+		}
+	}
+
+	for _, asset := range []string{"/style.css", "/app.js", "/favicon.svg", "/vendor/echarts.min.js"} {
+		rec = doRequest(t, server, http.MethodGet, asset)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("%s status = %d", asset, rec.Code)
+		}
+	}
+}
+
+func TestUnknownAPI(t *testing.T) {
+	rec := doRequest(t, newTestServer(t, &fakeStore{}), http.MethodGet, "/api/unknown")
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	var body errorResponse
+	decodeJSON(t, rec, &body)
+	if body.Error != "接口不存在" {
+		t.Fatalf("error = %q", body.Error)
+	}
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Fatalf("Cache-Control = %q", got)
+	}
+}

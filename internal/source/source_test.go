@@ -1,0 +1,209 @@
+package source
+
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+func TestParseSinaStocks(t *testing.T) {
+	body := []byte(`[
+		{"symbol":"sh600000","code":"600000","name":"浦发银行"},
+		{"symbol":"sz000001","code":"000001","name":"平安银行"},
+		{"symbol":"bj920000","code":"920000","name":"安徽凤凰"},
+		{"symbol":"xx123456","code":"123456","name":"非法市场"}
+	]`)
+
+	stocks, err := parseSinaStocks(body)
+	if err != nil {
+		t.Fatalf("parseSinaStocks: %v", err)
+	}
+	if len(stocks) != 3 {
+		t.Fatalf("want 3 stocks, got %d", len(stocks))
+	}
+	if stocks[0].Code != "600000" || stocks[0].Symbol != "sh600000" || stocks[0].Market != "sh" {
+		t.Fatalf("unexpected first stock: %+v", stocks[0])
+	}
+	if stocks[1].Market != "sz" || stocks[2].Market != "bj" {
+		t.Fatalf("unexpected markets: %+v", stocks)
+	}
+}
+
+func TestParseSinaStocksNullPage(t *testing.T) {
+	stocks, err := parseSinaStocks([]byte("null"))
+	if err != nil {
+		t.Fatalf("parseSinaStocks(null): %v", err)
+	}
+	if len(stocks) != 0 {
+		t.Fatalf("want empty, got %d", len(stocks))
+	}
+}
+
+func TestParseTencentBars(t *testing.T) {
+	body := []byte(`{"code":0,"msg":"","data":{"sh600000":{"day":[
+		["2026-11-27","10.690","10.550","10.720","10.440","798730.000",{"nd":"2025","FHcontent":"10派6.16元送1股"}],
+		["2026-11-26","10.680","10.720","10.720","10.530","526041.000"],
+		["2026-11-25","bad","10.670","10.790","10.520","717581.000"],
+		["2026-11-24","10.620","10.690","10.750","10.450"]
+	]}}}`)
+
+	bars, err := parseTencentBars(body, "sh600000")
+	if err != nil {
+		t.Fatalf("parseTencentBars: %v", err)
+	}
+	if len(bars) != 2 {
+		t.Fatalf("want 2 valid bars, got %d", len(bars))
+	}
+	last := bars[1]
+	if last.Date != "2026-11-27" {
+		t.Fatalf("bars not sorted ascending: %+v", bars)
+	}
+	if last.Open != 10.69 || last.Close != 10.55 || last.High != 10.72 || last.Low != 10.44 {
+		t.Fatalf("unexpected OHLC: %+v", last)
+	}
+	if last.Volume != 798730 {
+		t.Fatalf("unexpected volume: %v", last.Volume)
+	}
+}
+
+func TestParseTencentBarsStarMarketVolume(t *testing.T) {
+	body := []byte(`{"code":0,"msg":"","data":{"sh688981":{"day":[
+		["2026-11-27","117.500","134.420","135.000","116.100","96836491.000"]
+	]}}}`)
+	bars, err := parseTencentBars(body, "sh688981")
+	if err != nil {
+		t.Fatalf("parseTencentBars: %v", err)
+	}
+	if len(bars) != 1 {
+		t.Fatalf("want 1 bar, got %d", len(bars))
+	}
+	if bars[0].Volume != 968365 {
+		t.Fatalf("科创板成交量应从股换算为手: %v", bars[0].Volume)
+	}
+}
+
+func TestParseTencentBarsMissingSymbol(t *testing.T) {
+	body := []byte(`{"code":0,"msg":"","data":{}}`)
+	bars, err := parseTencentBars(body, "sh600000")
+	if err != nil {
+		t.Fatalf("parseTencentBars: %v", err)
+	}
+	if len(bars) != 0 {
+		t.Fatalf("want empty, got %d", len(bars))
+	}
+}
+
+func TestParseSinaBars(t *testing.T) {
+	body := []byte(`/*<script>location.href='//sina.com';</script>*/ x([
+		{"day":"2026-11-27","open":"10.690","high":"10.720","low":"10.440","close":"10.550","volume":"79873032"},
+		{"day":"2026-11-26","open":"10.680","high":"10.720","low":"10.530","close":"10.720","volume":"52604111"},
+		{"day":"bad","open":"10.680","high":"10.720","low":"10.530","close":"10.720","volume":"1"},
+		{"day":"2026-11-25","open":"10.620","high":"10.500","low":"10.520","close":"10.510","volume":"71758100"}
+	]);`)
+
+	bars, err := parseSinaBars(body)
+	if err != nil {
+		t.Fatalf("parseSinaBars: %v", err)
+	}
+	if len(bars) != 2 {
+		t.Fatalf("want 2 valid bars, got %d", len(bars))
+	}
+	last := bars[1]
+	if last.Date != "2026-11-27" || last.Close != 10.55 {
+		t.Fatalf("unexpected last bar: %+v", last)
+	}
+	if last.Volume != 798730.32 {
+		t.Fatalf("volume should be converted from shares to lots: %v", last.Volume)
+	}
+}
+
+func TestParseSinaBarsBadPayload(t *testing.T) {
+	if _, err := parseSinaBars([]byte(`<html>blocked</html>`)); err == nil {
+		t.Fatal("want error for non-JSONP payload")
+	}
+}
+
+func TestSinaDataLen(t *testing.T) {
+	if got := sinaDataLen(time.Time{}, time.Time{}, 121); got != 121 {
+		t.Fatalf("want 121, got %d", got)
+	}
+	if got := sinaDataLen(time.Time{}, time.Time{}, 5000); got != maxSinaBars {
+		t.Fatalf("want cap %d, got %d", maxSinaBars, got)
+	}
+	start := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC)
+	end := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	if got := sinaDataLen(start, end, 0); got != 37 {
+		t.Fatalf("want 37, got %d", got)
+	}
+}
+
+func TestFetchDailyBarsFallsBackToSina(t *testing.T) {
+	tencentHits := 0
+	tencentSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		tencentHits++
+		w.WriteHeader(http.StatusNotImplemented)
+		_, _ = w.Write([]byte("<html>waf</html>"))
+	}))
+	defer tencentSrv.Close()
+
+	sinaSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = w.Write([]byte(`/*<script>location.href='//sina.com';</script>*/ x([
+			{"day":"2026-11-27","open":"10.690","high":"10.720","low":"10.440","close":"10.550","volume":"79873032"}
+		]);`))
+	}))
+	defer sinaSrv.Close()
+
+	oldMain, oldBackup, oldNew, oldSina := tencentKlineURL, tencentKlineBackup, tencentNewKlineURL, sinaKlineURL
+	tencentKlineURL = tencentSrv.URL + "?param=%s"
+	tencentKlineBackup = tencentSrv.URL + "?param=%s"
+	tencentNewKlineURL = tencentSrv.URL + "?param=%s"
+	sinaKlineURL = sinaSrv.URL + "?symbol=%s&datalen=%d"
+	defer func() {
+		tencentKlineURL = oldMain
+		tencentKlineBackup = oldBackup
+		tencentNewKlineURL = oldNew
+		sinaKlineURL = oldSina
+	}()
+
+	c := NewClient(5*time.Second, 0)
+	bars, err := c.FetchDailyBars(context.Background(), "sz000001", time.Time{}, time.Time{}, 5)
+	if err != nil {
+		t.Fatalf("FetchDailyBars: %v", err)
+	}
+	if tencentHits != 3 {
+		t.Fatalf("each of the 3 tencent endpoints should be tried once without retry, got %d requests", tencentHits)
+	}
+	if len(bars) != 1 || bars[0].Date != "2026-11-27" || bars[0].Volume != 798730.32 {
+		t.Fatalf("unexpected fallback bars: %+v", bars)
+	}
+}
+
+func TestRetryableStatus(t *testing.T) {
+	for _, code := range []int{408, 429, 500, 502, 503, 504} {
+		if !retryableStatus(code) {
+			t.Fatalf("HTTP %d should be retryable", code)
+		}
+	}
+	for _, code := range []int{200, 400, 404, 501} {
+		if retryableStatus(code) {
+			t.Fatalf("HTTP %d should not be retryable", code)
+		}
+	}
+}
+
+func TestValidSymbol(t *testing.T) {
+	valid := []string{"sh600000", "sz000001", "bj920000"}
+	for _, s := range valid {
+		if !validSymbol(s) {
+			t.Fatalf("%q should be valid", s)
+		}
+	}
+	invalid := []string{"", "sh60000", "sh6000000", "xx600000", "sh60000a", "SH600000"}
+	for _, s := range invalid {
+		if validSymbol(s) {
+			t.Fatalf("%q should be invalid", s)
+		}
+	}
+}
