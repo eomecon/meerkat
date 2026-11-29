@@ -300,6 +300,17 @@ func TestKlineEndpoint(t *testing.T) {
 			Change:    ptr(-0.17),
 			PctChange: ptr(-1.5858),
 		}},
+		Signal: &domain.Signal{
+			Direction: "buy",
+			Score:     71.2,
+			Alignment: 0.88,
+			Ready:     true,
+			Close:     10.55,
+			ATR:       0.5,
+			ATRPct:    4.74,
+			StopLoss:  9.55,
+			Votes:     []domain.SignalVote{{Indicator: "EMA", Value: 1.2, Score: 1, Weight: 1.5}},
+		},
 	}}
 	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/kline?code=sh600000&days=60")
 
@@ -320,6 +331,9 @@ func TestKlineEndpoint(t *testing.T) {
 	}
 	if body.Items[0].Close != 10.55 || body.Items[0].Volume != 798730 {
 		t.Fatalf("unexpected point: %+v", body.Items[0])
+	}
+	if body.Signal == nil || body.Signal.Direction != "buy" || len(body.Signal.Votes) != 1 {
+		t.Fatalf("unexpected signal: %+v", body.Signal)
 	}
 }
 

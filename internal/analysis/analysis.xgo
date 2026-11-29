@@ -1,0 +1,61 @@
+package analysis
+
+import (
+	"time"
+
+	"github.com/eomecon/flytrap/market"
+	"github.com/eomecon/flytrap/resonance"
+
+	"github.com/eomecon/meerkat/internal/domain"
+)
+
+// SignalWindow 是共振信号使用的最大 K 线数量，保证切换图表周期时信号口径一致。
+const SignalWindow = 120
+
+// Resonance 将日 K 序列转换为 flytrap 输入并计算最新一根 K 线的共振信号。
+func Resonance(items []domain.KlinePoint) *domain.Signal {
+	if len(items) == 0 {
+		return nil
+	}
+
+	candles := make([]market.Candle, 0, len(items))
+	for _, item := range items {
+		ts, _ := time.Parse("2006-01-02", item.Date)
+		candles = append(candles, market.Candle{
+			Time:   ts,
+			Open:   item.Open,
+			High:   item.High,
+			Low:    item.Low,
+			Close:  item.Close,
+			Volume: float64(item.Volume),
+		})
+	}
+
+	r, ok := resonance.Latest(candles, resonance.DefaultConfig())
+	if !ok {
+		return nil
+	}
+
+	votes := make([]domain.SignalVote, 0, len(r.Votes))
+	for _, v := range r.Votes {
+		votes = append(votes, domain.SignalVote{
+			Indicator: v.Indicator,
+			Value:     v.Value,
+			Score:     v.Score,
+			Weight:    v.Weight,
+		})
+	}
+
+	return &domain.Signal{
+		Direction: r.Direction.String(),
+		Score:     r.Score,
+		Alignment: r.Alignment,
+		Ready:     r.Ready,
+		Filtered:  r.Filtered,
+		Close:     r.Close,
+		ATR:       r.ATR,
+		ATRPct:    r.ATRPct,
+		StopLoss:  r.StopLoss,
+		Votes:     votes,
+	}
+}

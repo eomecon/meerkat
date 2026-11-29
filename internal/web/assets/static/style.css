@@ -593,6 +593,81 @@ summary:focus-visible {
   box-shadow: inset 0 0 0 1px var(--line);
 }
 
+.chart-signal {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  padding: 0 18px 10px;
+  font-size: 12px;
+  color: var(--text-3);
+}
+
+.signal-badge {
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  padding: 0 9px;
+  border-radius: 5px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.signal-badge.is-buy {
+  background: var(--up-soft);
+  color: var(--up);
+}
+
+.signal-badge.is-sell {
+  background: var(--down-soft);
+  color: var(--down);
+}
+
+.signal-badge.is-neutral,
+.signal-badge.is-warmup {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-3);
+}
+
+.signal-metric b {
+  margin-left: 2px;
+  color: var(--text-2);
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+}
+
+.signal-metric b.up {
+  color: var(--up);
+}
+
+.signal-metric b.down {
+  color: var(--down);
+}
+
+.signal-metric b.flat {
+  color: var(--text-2);
+}
+
+.signal-votes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-left: auto;
+}
+
+.signal-vote {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: rgba(255, 255, 255, 0.045);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.signal-vote.flat {
+  color: var(--text-3);
+}
+
 .chart-body {
   position: relative;
   height: 458px;
@@ -1355,6 +1430,15 @@ tr.is-selected .code-btn {
 
   .chart-tags {
     padding: 0 14px 8px;
+  }
+
+  .chart-signal {
+    gap: 8px 10px;
+    padding: 0 14px 8px;
+  }
+
+  .signal-votes {
+    display: none;
   }
 
   .col-industry {

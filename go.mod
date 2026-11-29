@@ -3,6 +3,7 @@ module github.com/eomecon/meerkat
 go 1.27
 
 require (
+	github.com/eomecon/flytrap v0.0.0-20261128133812-d20ec0edcaec
 	github.com/goplus/cobra v1.10.8
 	github.com/goplus/yap v0.9.5
 	github.com/robfig/cron/v3 v3.0.1

@@ -136,6 +136,28 @@ type KlinePoint struct {
 	PctChange *float64 `json:"pct_change"`
 }
 
+// SignalVote 是单个技术指标在共振评分中的投票。
+type SignalVote struct {
+	Indicator string  `json:"indicator"`
+	Value     float64 `json:"value"`
+	Score     float64 `json:"score"`
+	Weight    float64 `json:"weight"`
+}
+
+// Signal 是多指标共振算法给出的最新信号。
+type Signal struct {
+	Direction string       `json:"direction"`
+	Score     float64      `json:"score"`
+	Alignment float64      `json:"alignment"`
+	Ready     bool         `json:"ready"`
+	Filtered  bool         `json:"filtered"`
+	Close     float64      `json:"close"`
+	ATR       float64      `json:"atr"`
+	ATRPct    float64      `json:"atr_pct"`
+	StopLoss  float64      `json:"stop_loss"`
+	Votes     []SignalVote `json:"votes"`
+}
+
 // KlineSeries 是某只股票的日 K 序列及基础信息。
 type KlineSeries struct {
 	Code     string       `json:"code"`
@@ -146,4 +168,5 @@ type KlineSeries struct {
 	Region   string       `json:"region"`
 	Concepts []string     `json:"concepts"`
 	Items    []KlinePoint `json:"items"`
+	Signal   *Signal      `json:"signal"`
 }

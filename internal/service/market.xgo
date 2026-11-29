@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 
+	"github.com/eomecon/meerkat/internal/analysis"
 	"github.com/eomecon/meerkat/internal/domain"
 )
 
@@ -61,12 +62,26 @@ func (m *Market) Kline(ctx context.Context, code string, days int) (domain.Kline
 	if days < 1 {
 		days = 120
 	}
-	out, err := m.repo.Kline(ctx, code, days)
+	window := days
+	if window < analysis.SignalWindow {
+		window = analysis.SignalWindow
+	}
+	out, err := m.repo.Kline(ctx, code, window)
 	if err != nil {
 		return out, err
 	}
 	if out.Items == nil {
 		out.Items = []domain.KlinePoint{}
+	}
+
+	signalItems := out.Items
+	if len(signalItems) > analysis.SignalWindow {
+		signalItems = signalItems[len(signalItems)-analysis.SignalWindow:]
+	}
+	out.Signal = analysis.Resonance(signalItems)
+
+	if len(out.Items) > days {
+		out.Items = out.Items[len(out.Items)-days:]
 	}
 	return out, nil
 }

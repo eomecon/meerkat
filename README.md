@@ -15,6 +15,7 @@ An A-share daily K-line data sync service. Built with [XGo](https://github.com/g
 - **Idempotent writes**: record IDs use `code_date`, so reruns do not create duplicates.
 - **Multi-source fallback**: the Tencent daily K-line endpoint picks the best channel for Shanghai/Shenzhen vs. Beijing, and falls back to alternate domains and Sina on failure.
 - **Stock classification**: industry, region, and concept tags from Eastmoney, refreshed with the stock list; a classification fetch failure is logged without failing the K-line sync.
+- **Resonance signal**: integrates [flytrap](https://github.com/eomecon/flytrap) to combine EMA, MACD, KDJ, BOLL, RSI, OBV, and SAR into a score, direction, alignment, and ATR-based stop-loss reference.
 - **Resilience**: HTTP timeouts/retries, rate limiting, per-stock failures do not abort the run, and failure state is persisted.
 - **Self-healing**: when sync state is lost, falls back to the latest date in `kline`; missing ranges are filled on the next run.
 - **Dashboard**: embedded web page with market overview, gainers/losers, stock search, and per-stock daily candlesticks; no separate frontend build.
@@ -38,6 +39,7 @@ main.xgo
   └─> internal/web          HTTP transport: validation, JSON, static assets
         └─> internal/service application services: sync orchestration, market queries
               ├─> internal/domain   domain models and errors
+              ├─> internal/analysis resonance signal: daily K to flytrap input and evaluation
               ├─> internal/store    SurrealDB repository implementation
               └─> internal/source   market data gateway: Sina list, Eastmoney classification, Tencent daily K
 ```
@@ -104,6 +106,7 @@ The page is served directly by the Go service; static assets are compiled into t
 
 - Market overview: latest trading day, advancers/decliners, coverage, and total volume.
 - Per-stock daily K: candlesticks, volume, MA5/10/20/60, zoom, 1M / 3M / 6M / 1Y ranges, and industry/region/concept tags.
+- Resonance signal: buy / sell / neutral, score, alignment, ATR%, and stop-loss reference above the chart, with each indicator's vote.
 - Gainers/losers: top gainers and losers for the latest trading day; click to switch stocks.
 - Stock list: search by code, name, or industry, paginated, with industry and latest-day quotes.
 - Sync status: success / empty / failed counts, last sync time, and failure details.
@@ -115,11 +118,21 @@ The page is served directly by the Go service; static assets are compiled into t
 | GET | `/api/health` | Health check |
 | GET | `/api/overview` | Market overview, movers, and sync status |
 | GET | `/api/stocks?q=&page=1&page_size=50` | Paginated stock list with industry/region and latest quotes |
-| GET | `/api/kline?code=600000&days=120` | Daily K-line series plus industry/region/concept classification |
+| GET | `/api/kline?code=600000&days=120` | Daily K-line series, industry/region/concept classification, and the latest resonance signal |
 
 `q` matches code, name, industry, or region. Parameter limits: `q` is at most 40 characters; `page` is 1..100000; `page_size` is 10..200 (default 50); `days` is 1..700 (default 120). `code` accepts a 6-digit code or a `sh` / `sz` / `bj` prefix.
 
 The service listens on `127.0.0.1:8080` by default and has no built-in authentication. For external access, put it behind a reverse proxy with HTTPS and access control.
+
+## Resonance signal
+
+`/api/kline` calls [flytrap](https://github.com/eomecon/flytrap) to compute the latest bar's multi-indicator resonance:
+
+- Indicators: EMA, MACD, KDJ, BOLL, RSI, OBV, and SAR; ATR does not vote and is used only for volatility filtering and stop-loss.
+- Output: `direction` (`buy` / `sell` / `neutral`), `score` (-100..100), `alignment` (0..1), `atr_pct`, `stop_loss`, and each indicator's `votes`.
+- Defaults: EMA 12/26, MACD 12/26/9, KDJ 9/3/3, BOLL 20/2, ATR 14, RSI 14, OBV 30, SAR 0.02/0.2; buy threshold 40, sell threshold -40, minimum alignment 0.5.
+- The signal always uses the latest 120 bars at most, independent of the chart range; the first 33 bars are warm-up and `ready=true` starts at bar 34.
+- The signal is computed at query time, is not persisted, and does not affect sync jobs.
 
 ## CLI
 
@@ -243,6 +256,7 @@ ORDER BY stocks DESC;
 - Runs before 15:30 on a trading day do not write the current day's still-forming K-line.
 - New listings and suspended stocks may return fewer than 120 bars; the available count is written as-is.
 - Industry, region, and concept tags come from Eastmoney's public quote list and are refreshed with the stock list on every sync. A classification failure is logged and preserves previously stored values; it does not fail the run.
+- The resonance signal is computed at query time from the latest 120 bars at most; it stays in warm-up until 34 bars are available. Technical indicators are lagging and the signal is for research only.
 - Full sync refreshes the stock list and overwrites existing data in the window; incremental sync rewrites the latest bar to correct it.
 - Public endpoints may rate-limit or change; tune `SYNC_RATE_LIMIT` and `SYNC_CONCURRENCY` to adjust fetch speed.
 
@@ -262,6 +276,7 @@ main.xgo                   composition root: CLI, scheduler, dependency wiring
 internal/config            environment configuration
 internal/domain            domain models and errors
 internal/service           application services: sync orchestration, market queries
+internal/analysis          resonance signal: flytrap adapter and evaluation
 internal/source            market data gateway: Sina list / Eastmoney classification / Tencent daily K
 internal/store             SurrealDB repository: schema, reads/writes, dashboard queries
 internal/web               HTTP transport (yap routing) and static page hosting

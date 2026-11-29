@@ -329,6 +329,13 @@ export class DashboardView {
       chartClose: $('chart-close'),
       chartChange: $('chart-change'),
       chartTags: $('chart-tags'),
+      chartSignal: $('chart-signal'),
+      signalBadge: $('signal-badge'),
+      signalScore: $('signal-score'),
+      signalAlignment: $('signal-alignment'),
+      signalAtr: $('signal-atr'),
+      signalStop: $('signal-stop'),
+      signalVotes: $('signal-votes'),
       rangeTabs: $('range-tabs'),
       chartEl: $('chart'),
       chartOverlay: $('chart-overlay'),
@@ -753,6 +760,7 @@ export class DashboardView {
     this.dom.chartCode.textContent = code;
     this.dom.chartCode.classList.remove('hidden');
     this.renderChartTags(null);
+    this.renderChartSignal(null);
   }
 
   renderChartTags(data) {
@@ -785,6 +793,53 @@ export class DashboardView {
       wrap.append(more);
     }
     wrap.classList.remove('hidden');
+  }
+
+  renderChartSignal(signal) {
+    const d = this.dom;
+    d.signalVotes.replaceChildren();
+    if (!signal) {
+      d.chartSignal.classList.add('hidden');
+      return;
+    }
+    d.chartSignal.classList.remove('hidden');
+
+    const ready = signal.ready === true;
+    const badge = d.signalBadge;
+    if (!ready) {
+      badge.textContent = '预热中';
+      badge.className = 'signal-badge is-warmup';
+      badge.title = '指标预热中，至少需要 34 根 K 线';
+    } else if (signal.filtered) {
+      badge.textContent = '过滤';
+      badge.className = 'signal-badge is-neutral';
+      badge.title = 'ATR 低于波动阈值，方向已过滤为中性';
+    } else {
+      const direction = signal.direction === 'buy' || signal.direction === 'sell' ? signal.direction : 'neutral';
+      badge.textContent = { buy: '买入', sell: '卖出', neutral: '中性' }[direction];
+      badge.className = 'signal-badge is-' + direction;
+      badge.title = 'flytrap 多指标共振信号';
+    }
+
+    const score = Number(signal.score);
+    const alignment = Number(signal.alignment);
+    const atrPct = Number(signal.atr_pct);
+    const stopLoss = Number(signal.stop_loss);
+    d.signalScore.textContent = ready ? fmtSigned(score) : '—';
+    d.signalScore.className = ready ? dirClass(score) : '';
+    d.signalAlignment.textContent = ready && Number.isFinite(alignment) ? Math.round(alignment * 100) + '%' : '—';
+    d.signalAtr.textContent = ready && Number.isFinite(atrPct) ? atrPct.toFixed(2) + '%' : '—';
+    d.signalStop.textContent = ready && stopLoss > 0 ? fmtPrice(stopLoss) : '—';
+
+    if (!ready || !Array.isArray(signal.votes)) return;
+    for (const vote of signal.votes) {
+      if (!vote || !vote.indicator) continue;
+      const value = Number(vote.score);
+      const text = Number.isFinite(value) ? (value > 0 ? '+' : '') + value.toFixed(2) : '—';
+      const pill = el('span', 'signal-vote ' + dirClass(value), vote.indicator + ' ' + text);
+      pill.title = '权重 ' + Number(vote.weight);
+      d.signalVotes.append(pill);
+    }
   }
 
   scrollChartIntoView() {
@@ -827,6 +882,7 @@ export class DashboardView {
     d.chartChange.textContent = '';
     d.chartDate.textContent = '';
     this.renderChartTags(null);
+    this.renderChartSignal(null);
     const onRetry = retryCode ? () => this.emit('retryKline', retryCode) : null;
     this.setChartMessage('K 线加载失败', message, onRetry);
   }
@@ -846,6 +902,7 @@ export class DashboardView {
       d.chartMarket.classList.add('hidden');
     }
     this.renderChartTags(data);
+    this.renderChartSignal(data.signal);
 
     const last = items[items.length - 1];
     if (!last) {
