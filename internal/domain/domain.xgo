@@ -87,6 +87,11 @@ type SyncSummary struct {
 	Errors  []SyncError `json:"errors"`
 }
 
+// MarketFilter 控制行情列表是否隐藏创业板、科创板、北交所与 ST 股票。
+type MarketFilter struct {
+	MainBoardOnly bool
+}
+
 // Overview 是行情看板首页所需的聚合数据。
 type Overview struct {
 	LatestDate string       `json:"latest_date"`

@@ -27,18 +27,21 @@ type fakeStore struct {
 	gotKeyword  string
 	gotPage     int
 	gotPageSize int
+	gotFilter   domain.MarketFilter
 	gotCode     string
 	gotDays     int
 }
 
-func (f *fakeStore) Overview(context.Context) (domain.Overview, error) {
+func (f *fakeStore) Overview(_ context.Context, filter domain.MarketFilter) (domain.Overview, error) {
+	f.gotFilter = filter
 	return f.overview, f.overviewErr
 }
 
-func (f *fakeStore) ListStocks(_ context.Context, keyword string, page, pageSize int) (domain.StockPage, error) {
+func (f *fakeStore) ListStocks(_ context.Context, keyword string, page, pageSize int, filter domain.MarketFilter) (domain.StockPage, error) {
 	f.gotKeyword = keyword
 	f.gotPage = page
 	f.gotPageSize = pageSize
+	f.gotFilter = filter
 	return f.page, f.pageErr
 }
 
@@ -110,10 +113,13 @@ func TestOverviewEndpoint(t *testing.T) {
 			TradeDate: "2026-11-27", Direction: "buy", Score: 58.74, Alignment: 1, Close: 93.08, StopLoss: 73.88,
 		}},
 	}}
-	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/overview")
+	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/overview?filter=main")
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if !st.gotFilter.MainBoardOnly {
+		t.Fatal("overview should pass the main-board filter")
 	}
 	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
 		t.Fatalf("Cache-Control = %q", got)
@@ -226,13 +232,16 @@ func TestStocksEndpoint(t *testing.T) {
 		}},
 	}}
 	rec := doRequest(t, newTestServer(t, st), http.MethodGet,
-		"/api/stocks?q=%E5%B9%B3%E5%AE%89&page=2&page_size=50")
+		"/api/stocks?q=%E5%B9%B3%E5%AE%89&page=2&page_size=50&filter=main")
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
 	if st.gotKeyword != "平安" || st.gotPage != 2 || st.gotPageSize != 50 {
 		t.Fatalf("store args = %q %d %d", st.gotKeyword, st.gotPage, st.gotPageSize)
+	}
+	if !st.gotFilter.MainBoardOnly {
+		t.Fatal("stocks should pass the main-board filter")
 	}
 
 	var body domain.StockPage
@@ -276,6 +285,36 @@ func TestStocksValidation(t *testing.T) {
 			}
 			if st.gotPage != 0 {
 				t.Fatalf("store should not be called")
+			}
+		})
+	}
+}
+
+func TestMarketFilterValidation(t *testing.T) {
+	for _, target := range []string{"/api/overview?filter=foo", "/api/stocks?filter=foo"} {
+		t.Run(target, func(t *testing.T) {
+			st := &fakeStore{}
+			rec := doRequest(t, newTestServer(t, st), http.MethodGet, target)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			if st.gotFilter.MainBoardOnly {
+				t.Fatal("store should not be called with an invalid filter")
+			}
+		})
+	}
+}
+
+func TestMarketFilterAll(t *testing.T) {
+	for _, target := range []string{"/api/overview?filter=all", "/api/stocks?filter=all"} {
+		t.Run(target, func(t *testing.T) {
+			st := &fakeStore{}
+			rec := doRequest(t, newTestServer(t, st), http.MethodGet, target)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			if st.gotFilter.MainBoardOnly {
+				t.Fatal("filter=all should not enable the main-board filter")
 			}
 		})
 	}

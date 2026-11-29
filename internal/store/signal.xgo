@@ -46,6 +46,9 @@ SELECT code, trade_date, direction, score, alignment, close, stop_loss,
        (SELECT name, symbol, industry ?? "" AS industry FROM stock WHERE code = $parent.code)[0] AS stock
 FROM signal
 WHERE ready = true AND filtered = false
+  AND ($mainOnly = false OR code IN (
+    SELECT VALUE code FROM stock WHERE ` + mainBoardStockFilter + `
+  ))
 ORDER BY score DESC, code ASC
 LIMIT $limit;
 `
@@ -180,7 +183,7 @@ func (s *Store) UpsertSignals(ctx context.Context, items []domain.SignalSnapshot
 	return nil
 }
 
-func (s *Store) topSignals(ctx context.Context, limit int) ([]domain.SignalRank, error) {
+func (s *Store) topSignals(ctx context.Context, limit int, mainOnly bool) ([]domain.SignalRank, error) {
 	if limit < 1 {
 		limit = 10
 	}
@@ -201,7 +204,7 @@ func (s *Store) topSignals(ctx context.Context, limit int) ([]domain.SignalRank,
 	}
 
 	res, err := surrealdb.Query[[]rankRow](ctx, s.db, signalRankSQL,
-		map[string]any{"limit": limit})
+		map[string]any{"limit": limit, "mainOnly": mainOnly})
 	if err != nil {
 		return nil, fmt.Errorf("查询共振评分榜失败: %w", err)
 	}

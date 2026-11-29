@@ -1,6 +1,24 @@
 import { MarketModel } from './model.js';
 import { DashboardView } from './view.js';
 
+const FILTER_STORAGE_KEY = 'meerkat.filterMain';
+
+function loadFilterMain() {
+  try {
+    return localStorage.getItem(FILTER_STORAGE_KEY) !== '0';
+  } catch (_) {
+    return true;
+  }
+}
+
+function saveFilterMain(enabled) {
+  try {
+    localStorage.setItem(FILTER_STORAGE_KEY, enabled ? '1' : '0');
+  } catch (_) {
+    /* localStorage 不可用时只保留当前会话状态 */
+  }
+}
+
 export class DashboardPresenter {
   constructor(model = new MarketModel()) {
     this.model = model;
@@ -15,14 +33,17 @@ export class DashboardPresenter {
       selected: null,
       days: 120,
       moversTab: 'gainers',
+      filterMain: loadFilterMain(),
       stocksSeq: 0,
       chartSeq: 0,
+      overviewSeq: 0,
       refreshing: false,
     };
     this.searchTimer = 0;
     this.view = new DashboardView({
       refresh: () => this.refreshAll(),
       moversTab: (tab) => this.setMoversTab(tab),
+      filterMain: (enabled) => this.setFilterMain(enabled),
       rangeDays: (days) => this.setDays(days),
       searchInput: (value) => this.onSearchInput(value),
       searchSubmit: (value) => this.onSearchSubmit(value),
@@ -39,6 +60,7 @@ export class DashboardPresenter {
     if (!this.view.initChart()) {
       this.view.setChartMessage('图表组件加载失败', '请刷新页面后重试', null);
     }
+    this.view.setFilterMain(this.state.filterMain);
     this.bindGlobalEvents();
 
     const match = location.hash.match(/^#(\d{6})$/);
@@ -72,14 +94,17 @@ export class DashboardPresenter {
 
   async loadOverview(options) {
     const silent = Boolean(options && options.silent);
+    const seq = ++this.state.overviewSeq;
     try {
-      const data = await this.model.overview();
+      const data = await this.model.overview({ mainOnly: this.state.filterMain });
+      if (seq !== this.state.overviewSeq) return false;
       this.state.overview = data;
       this.view.renderOverview(data);
       this.renderMovers();
       this.view.updateSelectedRow(this.state.selected);
       return true;
     } catch (err) {
+      if (seq !== this.state.overviewSeq) return false;
       this.view.showOverviewError();
       if (!silent) {
         this.view.showBanner('行情概览加载失败：' + err.message, 'error', true);
@@ -100,6 +125,16 @@ export class DashboardPresenter {
     if (tab === this.state.moversTab) return;
     this.state.moversTab = tab;
     this.renderMovers();
+  }
+
+  setFilterMain(enabled) {
+    const value = Boolean(enabled);
+    if (value === this.state.filterMain) return;
+    this.state.filterMain = value;
+    saveFilterMain(value);
+    this.state.page = 1;
+    this.loadOverview();
+    this.loadStocks();
   }
 
   setDays(days) {
@@ -153,6 +188,7 @@ export class DashboardPresenter {
       query: this.state.query,
       page: this.state.page,
       pages: this.state.pages,
+      filtered: this.state.filterMain,
     });
 
     try {
@@ -160,6 +196,7 @@ export class DashboardPresenter {
         query: this.state.query,
         page: this.state.page,
         pageSize: this.state.pageSize,
+        mainOnly: this.state.filterMain,
       });
       if (seq !== this.state.stocksSeq) return false;
 
@@ -174,6 +211,7 @@ export class DashboardPresenter {
         pages: this.state.pages,
         query: this.state.query,
         selected: this.state.selected,
+        filtered: this.state.filterMain,
       });
 
       if (!this.state.selected) {

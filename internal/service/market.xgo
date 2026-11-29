@@ -10,8 +10,8 @@ import (
 
 // MarketRepository 是行情查询所需的持久化接口，由 store 层实现。
 type MarketRepository interface {
-	Overview(ctx context.Context) (domain.Overview, error)
-	ListStocks(ctx context.Context, keyword string, page, pageSize int) (domain.StockPage, error)
+	Overview(ctx context.Context, filter domain.MarketFilter) (domain.Overview, error)
+	ListStocks(ctx context.Context, keyword string, page, pageSize int, filter domain.MarketFilter) (domain.StockPage, error)
 	Kline(ctx context.Context, code string, days int) (domain.KlineSeries, error)
 }
 
@@ -24,8 +24,8 @@ func NewMarket(repo MarketRepository) *Market {
 	return &Market{repo: repo}
 }
 
-func (m *Market) Overview(ctx context.Context) (domain.Overview, error) {
-	out, err := m.repo.Overview(ctx)
+func (m *Market) Overview(ctx context.Context, filter domain.MarketFilter) (domain.Overview, error) {
+	out, err := m.repo.Overview(ctx, filter)
 	if err != nil {
 		return out, err
 	}
@@ -44,14 +44,14 @@ func (m *Market) Overview(ctx context.Context) (domain.Overview, error) {
 	return out, nil
 }
 
-func (m *Market) ListStocks(ctx context.Context, keyword string, page, pageSize int) (domain.StockPage, error) {
+func (m *Market) ListStocks(ctx context.Context, keyword string, page, pageSize int, filter domain.MarketFilter) (domain.StockPage, error) {
 	if page < 1 {
 		page = 1
 	}
 	if pageSize < 1 {
 		pageSize = 50
 	}
-	out, err := m.repo.ListStocks(ctx, strings.TrimSpace(keyword), page, pageSize)
+	out, err := m.repo.ListStocks(ctx, strings.TrimSpace(keyword), page, pageSize, filter)
 	if err != nil {
 		return out, err
 	}

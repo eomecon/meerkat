@@ -32,8 +32,8 @@ const contentSecurityPolicy = "default-src 'self'; " +
 
 // MarketService 是 Web 层依赖的行情应用服务接口。
 type MarketService interface {
-	Overview(ctx context.Context) (domain.Overview, error)
-	ListStocks(ctx context.Context, keyword string, page, pageSize int) (domain.StockPage, error)
+	Overview(ctx context.Context, filter domain.MarketFilter) (domain.Overview, error)
+	ListStocks(ctx context.Context, keyword string, page, pageSize int, filter domain.MarketFilter) (domain.StockPage, error)
 	Kline(ctx context.Context, code string, days int) (domain.KlineSeries, error)
 }
 
@@ -116,10 +116,16 @@ func (s *Server) handleHealth(ctx *yap.Context) {
 }
 
 func (s *Server) handleOverview(ctx *yap.Context) {
+	filter, ok := parseMarketFilter(ctx)
+	if !ok {
+		writeError(ctx, http.StatusBadRequest, "filter 只支持 main 或 all")
+		return
+	}
+
 	reqCtx, cancel := context.WithTimeout(ctx.Context(), 12*time.Second)
 	defer cancel()
 
-	data, err := s.market.Overview(reqCtx)
+	data, err := s.market.Overview(reqCtx, filter)
 	if err != nil {
 		s.log.Error("查询行情概览失败", "err", err)
 		writeError(ctx, http.StatusInternalServerError, "查询行情概览失败")
@@ -186,11 +192,16 @@ func (s *Server) handleStocks(ctx *yap.Context) {
 		writeError(ctx, http.StatusBadRequest, err.Error())
 		return
 	}
+	filter, ok := parseMarketFilter(ctx)
+	if !ok {
+		writeError(ctx, http.StatusBadRequest, "filter 只支持 main 或 all")
+		return
+	}
 
 	reqCtx, cancel := context.WithTimeout(ctx.Context(), 10*time.Second)
 	defer cancel()
 
-	data, err := s.market.ListStocks(reqCtx, keyword, page, pageSize)
+	data, err := s.market.ListStocks(reqCtx, keyword, page, pageSize, filter)
 	if err != nil {
 		s.log.Error("查询股票列表失败", "err", err, "q", keyword, "page", page)
 		writeError(ctx, http.StatusInternalServerError, "查询股票列表失败")
@@ -231,6 +242,17 @@ func (s *Server) handleKline(ctx *yap.Context) {
 		data.Items = []domain.KlinePoint{}
 	}
 	ctx.JSON(http.StatusOK, data)
+}
+
+func parseMarketFilter(ctx *yap.Context) (domain.MarketFilter, bool) {
+	switch strings.TrimSpace(ctx.Param("filter")) {
+	case "", "all":
+		return domain.MarketFilter{}, true
+	case "main":
+		return domain.MarketFilter{MainBoardOnly: true}, true
+	default:
+		return domain.MarketFilter{}, false
+	}
 }
 
 func (s *Server) formatTime(t time.Time) string {

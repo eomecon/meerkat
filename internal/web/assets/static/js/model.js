@@ -7,13 +7,14 @@ const API = {
 };
 
 export class MarketModel {
-  overview() {
-    return api(API.overview);
+  overview({ mainOnly = false } = {}) {
+    return api(API.overview + (mainOnly ? '?filter=main' : ''));
   }
 
-  stocks({ query = '', page = 1, pageSize = 50 } = {}) {
+  stocks({ query = '', page = 1, pageSize = 50, mainOnly = false } = {}) {
     const params = new URLSearchParams();
     if (query) params.set('q', query);
+    if (mainOnly) params.set('filter', 'main');
     params.set('page', String(page));
     params.set('page_size', String(pageSize));
     return api(API.stocks + '?' + params.toString());

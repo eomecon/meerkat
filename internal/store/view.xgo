@@ -20,11 +20,25 @@ SELECT count() AS total,
 FROM kline WHERE trade_date = $date GROUP ALL;
 `
 
+// mainBoardStockFilter 作用于 stock 表，隐藏创业板、科创板、北交所与 ST/*ST。
+const mainBoardStockFilter = `
+  string::starts_with(code, '300') = false
+  AND string::starts_with(code, '301') = false
+  AND string::starts_with(code, '688') = false
+  AND string::starts_with(code, '920') = false
+  AND string::starts_with(name ?? '', 'ST') = false
+  AND string::starts_with(name ?? '', '*ST') = false`
+
+const mainBoardMoverFilter = `
+  AND ($mainOnly = false OR code IN (
+    SELECT VALUE code FROM stock WHERE ` + mainBoardStockFilter + `
+  ))`
+
 const gainersSQL = `
 SELECT code, close, change, pct_change, volume,
        (SELECT name, symbol FROM stock WHERE code = $parent.code)[0] AS stock
 FROM kline
-WHERE trade_date = $date AND pct_change IS NOT NONE
+WHERE trade_date = $date AND pct_change IS NOT NONE` + mainBoardMoverFilter + `
 ORDER BY pct_change DESC
 LIMIT $limit;
 `
@@ -33,13 +47,13 @@ const losersSQL = `
 SELECT code, close, change, pct_change, volume,
        (SELECT name, symbol FROM stock WHERE code = $parent.code)[0] AS stock
 FROM kline
-WHERE trade_date = $date AND pct_change IS NOT NONE
+WHERE trade_date = $date AND pct_change IS NOT NONE` + mainBoardMoverFilter + `
 ORDER BY pct_change ASC
 LIMIT $limit;
 `
 
 // Overview 聚合市场概览、涨跌幅榜和同步状态。
-func (s *Store) Overview(ctx context.Context) (domain.Overview, error) {
+func (s *Store) Overview(ctx context.Context, filter domain.MarketFilter) (domain.Overview, error) {
 	out := domain.Overview{
 		Sync:    domain.SyncSummary{Errors: []domain.SyncError{}},
 		Gainers: []domain.Mover{},
@@ -87,13 +101,13 @@ func (s *Store) Overview(ctx context.Context) (domain.Overview, error) {
 			out.Volume = int64(row.Volume)
 		}
 
-		if out.Gainers, err = s.movers(ctx, gainersSQL, latest, 6); err != nil {
+		if out.Gainers, err = s.movers(ctx, gainersSQL, latest, 6, filter.MainBoardOnly); err != nil {
 			return out, err
 		}
-		if out.Losers, err = s.movers(ctx, losersSQL, latest, 6); err != nil {
+		if out.Losers, err = s.movers(ctx, losersSQL, latest, 6, filter.MainBoardOnly); err != nil {
 			return out, err
 		}
-		if out.Signals, err = s.topSignals(ctx, 10); err != nil {
+		if out.Signals, err = s.topSignals(ctx, 10, filter.MainBoardOnly); err != nil {
 			return out, err
 		}
 	}
@@ -105,7 +119,7 @@ func (s *Store) Overview(ctx context.Context) (domain.Overview, error) {
 }
 
 // ListStocks 分页查询股票，并附带最近交易日的行情快照。
-func (s *Store) ListStocks(ctx context.Context, keyword string, page, pageSize int) (domain.StockPage, error) {
+func (s *Store) ListStocks(ctx context.Context, keyword string, page, pageSize int, filter domain.MarketFilter) (domain.StockPage, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -115,14 +129,21 @@ func (s *Store) ListStocks(ctx context.Context, keyword string, page, pageSize i
 	out := domain.StockPage{Page: page, PageSize: pageSize, Items: []domain.StockQuote{}}
 
 	keyword = strings.TrimSpace(keyword)
-	where := ""
+	conditions := make([]string, 0, 2)
 	params := map[string]any{
 		"limit": pageSize,
 		"start": (page - 1) * pageSize,
 	}
 	if keyword != "" {
-		where = " WHERE code CONTAINS $q OR name CONTAINS $q OR industry CONTAINS $q OR region CONTAINS $q"
+		conditions = append(conditions, "(code CONTAINS $q OR name CONTAINS $q OR industry CONTAINS $q OR region CONTAINS $q)")
 		params["q"] = keyword
+	}
+	if filter.MainBoardOnly {
+		conditions = append(conditions, "("+mainBoardStockFilter+")")
+	}
+	where := ""
+	if len(conditions) > 0 {
+		where = " WHERE " + strings.Join(conditions, " AND ")
 	}
 
 	type countRow struct {
@@ -333,7 +354,7 @@ func (s *Store) latestTradeDate(ctx context.Context) (string, error) {
 	return (*res)[0].Result[0], nil
 }
 
-func (s *Store) movers(ctx context.Context, sql, date string, limit int) ([]domain.Mover, error) {
+func (s *Store) movers(ctx context.Context, sql, date string, limit int, mainOnly bool) ([]domain.Mover, error) {
 	type moverRow struct {
 		Code      string  `json:"code"`
 		Close     float64 `json:"close"`
@@ -347,7 +368,7 @@ func (s *Store) movers(ctx context.Context, sql, date string, limit int) ([]doma
 	}
 
 	res, err := surrealdb.Query[[]moverRow](ctx, s.db, sql,
-		map[string]any{"date": date, "limit": limit})
+		map[string]any{"date": date, "limit": limit, "mainOnly": mainOnly})
 	if err != nil {
 		return nil, fmt.Errorf("查询涨跌幅榜失败: %w", err)
 	}

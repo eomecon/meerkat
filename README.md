@@ -17,6 +17,7 @@ An A-share daily K-line data sync service. Built with [XGo](https://github.com/g
 - **Stock classification**: industry, region, and concept tags from Eastmoney, refreshed with the stock list; a classification fetch failure is logged without failing the K-line sync.
 - **Resonance signal**: integrates [flytrap](https://github.com/eomecon/flytrap) to combine EMA, MACD, KDJ, BOLL, RSI, OBV, and SAR into a score, direction, alignment, and ATR-based stop-loss reference.
 - **Resonance indicator board**: recomputes the whole market's latest signals after each sync and shows the top 10 by score on the dashboard, as indicator display only — not a basis for market timing.
+- **Board/ST filter**: a dashboard switch hides 300/301/688/920 and ST/*ST stocks from the indicator board, movers, and stock list.
 - **Resilience**: HTTP timeouts/retries, rate limiting, per-stock failures do not abort the run, and failure state is persisted.
 - **Self-healing**: when sync state is lost, falls back to the latest date in `kline`; missing ranges are filled on the next run.
 - **Dashboard**: embedded web page with market overview, gainers/losers, stock search, and per-stock daily candlesticks; no separate frontend build.
@@ -111,6 +112,7 @@ The page is served directly by the Go service; static assets are compiled into t
 - Gainers/losers: top gainers and losers for the latest trading day; click to switch stocks.
 - Resonance indicator board: top 10 stocks by flytrap resonance score, with direction, alignment, close, and stop-loss; click to switch stocks. Indicator display only — not a basis for market timing.
 - Stock list: search by code, name, or industry, paginated, with industry and latest-day quotes.
+- Board/ST filter switch: hides 300/301/688/920 and ST/*ST stocks from the indicator board, movers, and stock list; the choice is remembered in the browser.
 - Sync status: success / empty / failed counts, last sync time, and failure details.
 
 ### API
@@ -122,7 +124,7 @@ The page is served directly by the Go service; static assets are compiled into t
 | GET | `/api/stocks?q=&page=1&page_size=50` | Paginated stock list with industry/region and latest quotes |
 | GET | `/api/kline?code=600000&days=120` | Daily K-line series, industry/region/concept classification, and the latest resonance signal |
 
-`q` matches code, name, industry, or region. Parameter limits: `q` is at most 40 characters; `page` is 1..100000; `page_size` is 10..200 (default 50); `days` is 1..700 (default 120). `code` accepts a 6-digit code or a `sh` / `sz` / `bj` prefix.
+`q` matches code, name, industry, or region. Parameter limits: `q` is at most 40 characters; `page` is 1..100000; `page_size` is 10..200 (default 50); `days` is 1..700 (default 120). `code` accepts a 6-digit code or a `sh` / `sz` / `bj` prefix. `filter=main` hides 300/301/688/920 and ST/*ST stocks; omit it or use `filter=all` to include everything.
 
 The service listens on `127.0.0.1:8080` by default and has no built-in authentication. For external access, put it behind a reverse proxy with HTTPS and access control.
 

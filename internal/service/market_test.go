@@ -13,11 +13,11 @@ type fakeMarketRepo struct {
 	gotDays int
 }
 
-func (f *fakeMarketRepo) Overview(context.Context) (domain.Overview, error) {
+func (f *fakeMarketRepo) Overview(context.Context, domain.MarketFilter) (domain.Overview, error) {
 	return domain.Overview{}, nil
 }
 
-func (f *fakeMarketRepo) ListStocks(context.Context, string, int, int) (domain.StockPage, error) {
+func (f *fakeMarketRepo) ListStocks(context.Context, string, int, int, domain.MarketFilter) (domain.StockPage, error) {
 	return domain.StockPage{}, nil
 }
 

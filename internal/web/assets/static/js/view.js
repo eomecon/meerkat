@@ -305,6 +305,7 @@ export class DashboardView {
       marketDate: $('market-date'),
       syncPillText: $('sync-pill-text'),
       refreshBtn: $('refresh-btn'),
+      filterToggle: $('filter-toggle'),
       banner: $('banner'),
       bannerText: $('banner-text'),
       bannerRetry: $('banner-retry'),
@@ -384,11 +385,19 @@ export class DashboardView {
     if (typeof handler === 'function') handler(...args);
   }
 
+  setFilterMain(enabled) {
+    this.dom.filterToggle.checked = Boolean(enabled);
+  }
+
   bindEvents() {
     const d = this.dom;
 
     d.refreshBtn.addEventListener('click', () => this.emit('refresh'));
     d.bannerRetry.addEventListener('click', () => this.emit('refresh'));
+
+    d.filterToggle.addEventListener('change', () => {
+      this.emit('filterMain', d.filterToggle.checked);
+    });
 
     d.moversTabs.addEventListener('click', (event) => {
       const btn = event.target.closest('button[data-tab]');
@@ -654,7 +663,7 @@ export class DashboardView {
     }
   }
 
-  renderTableLoading({ query, page, pages }) {
+  renderTableLoading({ query, page, pages, filtered }) {
     const d = this.dom;
     d.tableWrap.setAttribute('aria-busy', 'true');
     d.stockRows.replaceChildren();
@@ -673,7 +682,11 @@ export class DashboardView {
       d.stockRows.append(tr);
     }
     d.tableInfo.textContent = '正在加载…';
-    d.tableSub.textContent = query ? '搜索“' + query + '”' : '按代码排序';
+    d.tableSub.textContent = query
+      ? '搜索“' + query + '”'
+      : filtered
+        ? '已过滤 300/301/688/920/ST · 按代码排序'
+        : '按代码排序';
     d.prevPage.disabled = true;
     d.nextPage.disabled = true;
     d.pageInfo.textContent = page + ' / ' + pages;
@@ -697,7 +710,7 @@ export class DashboardView {
     d.tableInfo.textContent = '加载失败';
   }
 
-  renderStocks({ items, total, page, pages, query, selected }) {
+  renderStocks({ items, total, page, pages, query, selected, filtered }) {
     const d = this.dom;
     d.tableWrap.removeAttribute('aria-busy');
     d.stockRows.replaceChildren();
@@ -720,7 +733,9 @@ export class DashboardView {
 
     d.tableSub.textContent = query
       ? '搜索“' + query + '” · ' + fmtInt(total) + ' 条结果'
-      : '全部 A 股 · 按代码排序';
+      : filtered
+        ? '已过滤 300/301/688/920/ST · 按代码排序'
+        : '全部 A 股 · 按代码排序';
     d.tableInfo.textContent = total
       ? '共 ' + fmtInt(total) + ' 只 · 第 ' + page + ' / ' + pages + ' 页'
       : '共 0 只';
