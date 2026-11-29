@@ -1,16 +1,16 @@
-package syncer
+package service
 
 import (
 	"testing"
 
-	"github.com/eomecon/meerkat/internal/source"
+	"github.com/eomecon/meerkat/internal/domain"
 )
 
-func bars(closes ...float64) []source.Bar {
+func bars(closes ...float64) []domain.Bar {
 	dates := []string{"2026-11-24", "2026-11-25", "2026-11-26", "2026-11-27"}
-	out := make([]source.Bar, 0, len(closes))
+	out := make([]domain.Bar, 0, len(closes))
 	for i, c := range closes {
-		out = append(out, source.Bar{
+		out = append(out, domain.Bar{
 			Date:   dates[i],
 			Open:   c,
 			High:   c,
@@ -85,7 +85,7 @@ func TestBuildRowsIncrementalNoPrior(t *testing.T) {
 }
 
 func TestSelectStocks(t *testing.T) {
-	stocks := []source.Stock{
+	stocks := []domain.Stock{
 		{Code: "000001", Symbol: "sz000001"},
 		{Code: "600000", Symbol: "sh600000"},
 		{Code: "920000", Symbol: "bj920000"},

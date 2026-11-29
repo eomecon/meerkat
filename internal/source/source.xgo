@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/eomecon/meerkat/internal/domain"
 )
 
 const (
@@ -25,10 +27,10 @@ const (
 )
 
 var (
-	sinaKlineURL         = "https://quotes.sina.cn/cn/api/jsonp_v2.php/x/CN_MarketDataService.getKLineData?symbol=%s&scale=240&ma=no&datalen=%d"
-	tencentKlineURL      = "https://web.ifzq.gtimg.cn/appstock/app/kline/kline?param=%s"
-	tencentKlineBackup   = "https://ifzq.gtimg.cn/appstock/app/kline/kline?param=%s"
-	tencentNewKlineURL   = "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get?param=%s"
+	sinaKlineURL       = "https://quotes.sina.cn/cn/api/jsonp_v2.php/x/CN_MarketDataService.getKLineData?symbol=%s&scale=240&ma=no&datalen=%d"
+	tencentKlineURL    = "https://web.ifzq.gtimg.cn/appstock/app/kline/kline?param=%s"
+	tencentKlineBackup = "https://ifzq.gtimg.cn/appstock/app/kline/kline?param=%s"
+	tencentNewKlineURL = "https://proxy.finance.qq.com/ifzqgtimg/appstock/app/newfqkline/get?param=%s"
 )
 
 // klineURLs 返回按优先级排列的腾讯日 K 接口。
@@ -38,24 +40,6 @@ func klineURLs(symbol string) []string {
 		return []string{tencentNewKlineURL}
 	}
 	return []string{tencentKlineURL, tencentKlineBackup, tencentNewKlineURL}
-}
-
-// Stock 表示 A 股股票的基础信息。
-type Stock struct {
-	Code   string `json:"code"`
-	Symbol string `json:"symbol"`
-	Name   string `json:"name"`
-	Market string `json:"market"`
-}
-
-// Bar 是一根未复权的日 K 线，Volume 单位为手。
-type Bar struct {
-	Date   string
-	Open   float64
-	High   float64
-	Low    float64
-	Close  float64
-	Volume float64
 }
 
 // Client 访问新浪（股票列表）和腾讯（日 K 线）的公开行情接口。
@@ -81,8 +65,8 @@ func NewClient(timeout time.Duration, ratePerSecond int) *Client {
 }
 
 // FetchStocks 从新浪拉取沪深京 A 股列表，自动翻页并去重。
-func (c *Client) FetchStocks(ctx context.Context) ([]Stock, error) {
-	all := make([]Stock, 0, 6000)
+func (c *Client) FetchStocks(ctx context.Context) ([]domain.Stock, error) {
+	all := make([]domain.Stock, 0, 6000)
 	seen := make(map[string]bool, 6000)
 
 	for page := 1; page <= maxStockPages; page++ {
@@ -119,7 +103,7 @@ func (c *Client) FetchStocks(ctx context.Context) ([]Stock, error) {
 
 // FetchDailyBars 从腾讯拉取指定股票的未复权日 K 线；腾讯不可用时降级到新浪。
 // start/end 为零值时取最近 limit 根；否则取区间内数据。
-func (c *Client) FetchDailyBars(ctx context.Context, symbol string, start, end time.Time, limit int) ([]Bar, error) {
+func (c *Client) FetchDailyBars(ctx context.Context, symbol string, start, end time.Time, limit int) ([]domain.Bar, error) {
 	if !validSymbol(symbol) {
 		return nil, fmt.Errorf("非法股票代码 %q", symbol)
 	}
@@ -163,7 +147,7 @@ func (c *Client) FetchDailyBars(ctx context.Context, symbol string, start, end t
 }
 
 // fetchSinaBars 是腾讯接口不可用时的降级通道，返回的成交量从股换算为手。
-func (c *Client) fetchSinaBars(ctx context.Context, symbol string, start, end time.Time, limit int) ([]Bar, error) {
+func (c *Client) fetchSinaBars(ctx context.Context, symbol string, start, end time.Time, limit int) ([]domain.Bar, error) {
 	body, err := c.get(ctx, fmt.Sprintf(sinaKlineURL, symbol, sinaDataLen(start, end, limit)))
 	if err != nil {
 		return nil, err
@@ -173,7 +157,7 @@ func (c *Client) fetchSinaBars(ctx context.Context, symbol string, start, end ti
 		return nil, err
 	}
 
-	out := make([]Bar, 0, len(bars))
+	out := make([]domain.Bar, 0, len(bars))
 	for _, b := range bars {
 		if !start.IsZero() && b.Date < start.Format("2006-01-02") {
 			continue
@@ -279,7 +263,7 @@ func (c *Client) get(ctx context.Context, rawURL string) ([]byte, error) {
 	return nil, fmt.Errorf("重试 %d 次后仍失败: %w", c.retries, lastErr)
 }
 
-func parseSinaStocks(body []byte) ([]Stock, error) {
+func parseSinaStocks(body []byte) ([]domain.Stock, error) {
 	trimmed := bytes.TrimSpace(body)
 	if len(trimmed) == 0 || bytes.Equal(trimmed, []byte("null")) {
 		return nil, nil
@@ -294,14 +278,14 @@ func parseSinaStocks(body []byte) ([]Stock, error) {
 		return nil, err
 	}
 
-	out := make([]Stock, 0, len(rows))
+	out := make([]domain.Stock, 0, len(rows))
 	for _, r := range rows {
 		code := strings.TrimSpace(r.Code)
 		symbol := strings.ToLower(strings.TrimSpace(r.Symbol))
 		if code == "" || !validSymbol(symbol) {
 			continue
 		}
-		out = append(out, Stock{
+		out = append(out, domain.Stock{
 			Code:   code,
 			Symbol: symbol,
 			Name:   strings.TrimSpace(r.Name),
@@ -316,7 +300,7 @@ func tencentVolumeInShares(symbol string) bool {
 	return strings.HasPrefix(symbol, "sh688") || strings.HasPrefix(symbol, "sh689")
 }
 
-func parseTencentBars(body []byte, symbol string) ([]Bar, error) {
+func parseTencentBars(body []byte, symbol string) ([]domain.Bar, error) {
 	var resp struct {
 		Code int    `json:"code"`
 		Msg  string `json:"msg"`
@@ -336,7 +320,7 @@ func parseTencentBars(body []byte, symbol string) ([]Bar, error) {
 		return nil, nil
 	}
 
-	bars := make([]Bar, 0, len(entry.Day))
+	bars := make([]domain.Bar, 0, len(entry.Day))
 	seen := make(map[string]bool, len(entry.Day))
 	for _, r := range entry.Day {
 		if len(r) < 6 {
@@ -370,7 +354,7 @@ func parseTencentBars(body []byte, symbol string) ([]Bar, error) {
 			volume = math.Round(volume / 100)
 		}
 		seen[date] = true
-		bars = append(bars, Bar{
+		bars = append(bars, domain.Bar{
 			Date:   date,
 			Open:   open,
 			High:   high,
@@ -384,7 +368,7 @@ func parseTencentBars(body []byte, symbol string) ([]Bar, error) {
 	return bars, nil
 }
 
-func parseSinaBars(body []byte) ([]Bar, error) {
+func parseSinaBars(body []byte) ([]domain.Bar, error) {
 	open := bytes.IndexByte(body, '[')
 	closeAt := bytes.LastIndexByte(body, ']')
 	if open < 0 || closeAt <= open {
@@ -403,7 +387,7 @@ func parseSinaBars(body []byte) ([]Bar, error) {
 		return nil, err
 	}
 
-	bars := make([]Bar, 0, len(rows))
+	bars := make([]domain.Bar, 0, len(rows))
 	seen := make(map[string]bool, len(rows))
 	for _, r := range rows {
 		date := strings.TrimSpace(r.Day)
@@ -422,7 +406,7 @@ func parseSinaBars(body []byte) ([]Bar, error) {
 			continue
 		}
 		seen[date] = true
-		bars = append(bars, Bar{
+		bars = append(bars, domain.Bar{
 			Date:   date,
 			Open:   openPrice,
 			High:   high,

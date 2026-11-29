@@ -17,9 +17,9 @@ import (
 	"github.com/robfig/cron/v3"
 
 	"github.com/eomecon/meerkat/internal/config"
+	"github.com/eomecon/meerkat/internal/service"
 	"github.com/eomecon/meerkat/internal/source"
 	"github.com/eomecon/meerkat/internal/store"
-	"github.com/eomecon/meerkat/internal/syncer"
 	"github.com/eomecon/meerkat/internal/web"
 )
 
@@ -105,7 +105,7 @@ func newSyncCmd() *cobra.Command {
 				concurrency = cfg.Concurrency
 			}
 
-			mode, err := syncer.ParseMode(modeRaw)
+			mode, err := service.ParseMode(modeRaw)
 			if err != nil {
 				return err
 			}
@@ -115,13 +115,25 @@ func newSyncCmd() *cobra.Command {
 				return err
 			}
 
+			loc, err := time.LoadLocation(cfg.Timezone)
+			if err != nil {
+				return err
+			}
+
 			logger := newLogger(cfg.LogLevel)
 			slog.SetDefault(logger)
 
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 
-			opts := syncer.Options{
+			logger.Info("连接 SurrealDB", "url", cfg.SurrealURL, "ns", cfg.SurrealNS, "db", cfg.SurrealDB)
+			repo, err := store.Open(ctx, cfg)
+			if err != nil {
+				return err
+			}
+			defer repo.Close(context.Background())
+
+			opts := service.Options{
 				Mode:        mode,
 				Days:        days,
 				Limit:       limit,
@@ -129,7 +141,8 @@ func newSyncCmd() *cobra.Command {
 				Concurrency: concurrency,
 			}
 
-			summary, err := syncer.Run(ctx, cfg, opts, logger)
+			syncSvc := service.NewSync(repo, source.NewClient(cfg.Timeout, cfg.RateLimit), logger, loc)
+			summary, err := syncSvc.Run(ctx, opts)
 			logger.Info("同步结束",
 				"mode", mode,
 				"total", summary.Total,
@@ -209,21 +222,22 @@ func newServeCmd() *cobra.Command {
 			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 			defer stop()
 
-			opts := syncer.Options{
-				Mode:        syncer.ModeIncr,
+			opts := service.Options{
+				Mode:        service.ModeIncr,
 				Days:        days,
 				Limit:       limit,
 				Codes:       splitCodes(codesRaw),
 				Concurrency: concurrency,
 			}
 
-			webStore, err := store.Open(ctx, cfg)
+			repo, err := store.Open(ctx, cfg)
 			if err != nil {
-				return fmt.Errorf("初始化 Web 查询连接失败: %w", err)
+				return fmt.Errorf("连接 SurrealDB 失败: %w", err)
 			}
-			defer webStore.Close(context.Background())
+			defer repo.Close(context.Background())
 
-			webServer, err := web.New(webStore, logger, loc)
+			marketSvc := service.NewMarket(repo)
+			webServer, err := web.New(marketSvc, logger, loc)
 			if err != nil {
 				return err
 			}
@@ -268,7 +282,15 @@ func newServeCmd() *cobra.Command {
 				}
 
 				logger.Info("开始同步", "trigger", trigger, "mode", opts.Mode)
-				summary, runErr := syncer.Run(runCtx, cfg, opts, logger)
+				repo, openErr := store.Open(runCtx, cfg)
+				if openErr != nil {
+					logger.Error("连接 SurrealDB 失败", "trigger", trigger, "err", openErr)
+					return
+				}
+				defer repo.Close(context.Background())
+
+				syncSvc := service.NewSync(repo, probe, logger, loc)
+				summary, runErr := syncSvc.Run(runCtx, opts)
 				if runErr != nil {
 					logger.Error("同步失败",
 						"trigger", trigger, "err", runErr,

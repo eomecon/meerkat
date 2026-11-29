@@ -13,7 +13,7 @@ A 股日 K 数据同步服务。使用 [XGo](https://github.com/goplus/xgo) 开�
 - **容错**：HTTP 超时/重试、请求限速、单只股票失败不影响整体，失败状态落库。
 - **自动修复**：同步状态丢失时回退查询 kline 最新日期；缺失区间会在下次同步补齐。
 - **行情看板**：内嵌 Web 页面，展示市场概览、涨跌幅榜、股票搜索与个股日 K 线，无需单独构建前端。
-- **只读 HTTP API**：提供概览、股票列表和 K 线 JSON 接口，便于二次开发。
+- **只读 HTTP API**：基于 [goplus/yap](https://github.com/goplus/yap)，提供概览、股票列表和 K 线 JSON 接口，便于二次开发。
 - **命令行**：基于 [goplus/cobra](https://github.com/goplus/cobra)，支持子命令、`--help` 与 shell 补全。
 
 ## 数据流
@@ -22,6 +22,33 @@ A 股日 K 数据同步服务。使用 [XGo](https://github.com/goplus/xgo) 开�
 新浪财经股票列表 ─────────────────┐
                                  ├──> 并发拉取/解析 ──> 计算涨跌 ──> SurrealDB (WebSocket)
 腾讯日 K（沪深 kline / 北交所 newfqkline，失败降级新浪）──┘
+```
+
+## 架构
+
+后端按依赖方向分层，`main.xgo` 作为组合根完成依赖装配：
+
+```text
+main.xgo
+  └─> internal/web          HTTP 传输层：参数校验、JSON、静态资源
+        └─> internal/service 应用服务：同步编排、行情查询用例
+              ├─> internal/domain   领域模型与错误
+              ├─> internal/store    SurrealDB 仓储实现
+              └─> internal/source   行情源网关实现
+```
+
+`service` 定义 `SyncRepository`、`MarketRepository`、`StockSource` 接口，`store` 与 `source` 分别实现，因此应用服务不依赖具体的数据库或行情供应商。
+
+HTTP 路由使用 XGo 原生的 yap 引擎（`yap.App` / `yap.Context`），以 `http.Handler` 形式嵌入 cobra 的 `serve` 子命令，保留 `http.Server` 的超时、优雅退出和内嵌静态资源。
+
+前端采用 MVP 分层，纯 ES Module，无需构建：
+
+```text
+app.js              组合根：创建 Presenter 并启动
+js/model.js         Model：调用只读 API
+js/view.js          View：DOM 缓存、格式化、ECharts 渲染
+js/presenter.js     Presenter：页面状态、事件编排、请求时序
+js/api.js           统一的 fetch 与错误处理
 ```
 
 ## 环境要求
@@ -213,13 +240,19 @@ make build    # 生成 bin/meerkat
 目录结构：
 
 ```text
-main.xgo                  CLI 入口与定时任务
+main.xgo                  组合根：CLI、定时任务、依赖装配
 internal/config           环境变量配置
-internal/source           新浪列表 / 腾讯日 K 抓取与解析
-internal/store            SurrealDB 读写、表结构与看板查询
-internal/syncer           同步编排、并发、增量计算
-internal/web              HTTP API、静态页面托管
+internal/domain           领域模型与错误
+internal/service          应用服务：同步编排、行情查询
+internal/source           行情源网关：新浪列表 / 腾讯日 K 抓取与解析
+internal/store            SurrealDB 仓储：表结构、读写与看板查询
+internal/web              HTTP 传输层（yap 路由）与静态页面托管
 internal/web/assets       内嵌页面、样式、脚本与 ECharts
+  static/app.js           前端组合根
+  static/js/api.js        统一请求与错误处理
+  static/js/model.js      Model：数据访问
+  static/js/view.js       View：DOM、格式化与图表
+  static/js/presenter.js  Presenter：状态与交互编排
 deploy/docker-compose.yml SurrealDB 部署
 ```
 

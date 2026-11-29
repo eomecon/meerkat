@@ -1,4 +1,4 @@
-package syncer
+package service
 
 import (
 	"context"
@@ -10,9 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/eomecon/meerkat/internal/config"
-	"github.com/eomecon/meerkat/internal/source"
-	"github.com/eomecon/meerkat/internal/store"
+	"github.com/eomecon/meerkat/internal/domain"
 )
 
 type Mode string
@@ -50,6 +48,40 @@ type Summary struct {
 	Duration time.Duration
 }
 
+// StockSource 是同步所需的外部行情源接口，由 source 层实现。
+type StockSource interface {
+	FetchStocks(ctx context.Context) ([]domain.Stock, error)
+	FetchDailyBars(ctx context.Context, symbol string, start, end time.Time, limit int) ([]domain.Bar, error)
+}
+
+// SyncRepository 是同步写入所需的持久化接口，由 store 层实现。
+type SyncRepository interface {
+	EnsureSchema(ctx context.Context) error
+	UpsertStocks(ctx context.Context, stocks []domain.Stock) error
+	LoadStates(ctx context.Context) (map[string]domain.SyncState, error)
+	LastTradeDate(ctx context.Context, code string) (string, error)
+	UpsertBars(ctx context.Context, code string, rows []domain.KlineRow, state domain.SyncState) error
+	SaveState(ctx context.Context, state domain.SyncState) error
+}
+
+// Sync 编排股票列表刷新、日 K 拉取、增量计算与幂等写入。
+type Sync struct {
+	repo   SyncRepository
+	source StockSource
+	logger *slog.Logger
+	loc    *time.Location
+}
+
+func NewSync(repo SyncRepository, source StockSource, logger *slog.Logger, loc *time.Location) *Sync {
+	if logger == nil {
+		logger = slog.Default()
+	}
+	if loc == nil {
+		loc = time.Local
+	}
+	return &Sync{repo: repo, source: source, logger: logger, loc: loc}
+}
+
 type stockResult struct {
 	Code   string
 	Status string
@@ -58,46 +90,30 @@ type stockResult struct {
 }
 
 // Run 执行一次完整同步：刷新股票列表 -> 并发拉取日 K -> 幂等写入 SurrealDB。
-func Run(ctx context.Context, cfg config.Config, opts Options, logger *slog.Logger) (Summary, error) {
+func (s *Sync) Run(ctx context.Context, opts Options) (Summary, error) {
 	started := time.Now()
 	var sum Summary
 
-	loc, err := time.LoadLocation(cfg.Timezone)
-	if err != nil {
-		return sum, err
-	}
 	if opts.Days <= 0 {
-		opts.Days = cfg.Days
+		opts.Days = 120
 	}
 	if opts.Concurrency <= 0 {
-		opts.Concurrency = cfg.Concurrency
-	}
-	if opts.Days < 1 {
-		return sum, errors.New("同步天数必须大于 0")
+		opts.Concurrency = 6
 	}
 
-	client := source.NewClient(cfg.Timeout, cfg.RateLimit)
+	if err := s.repo.EnsureSchema(ctx); err != nil {
+		return sum, err
+	}
 
-	logger.Info("连接 SurrealDB", "url", cfg.SurrealURL, "ns", cfg.SurrealNS, "db", cfg.SurrealDB)
-	st, err := store.Open(ctx, cfg)
+	s.logger.Info("刷新股票列表")
+	stocks, err := s.source.FetchStocks(ctx)
 	if err != nil {
 		return sum, err
 	}
-	defer st.Close(context.Background())
-
-	if err := st.EnsureSchema(ctx); err != nil {
+	if err := s.repo.UpsertStocks(ctx, stocks); err != nil {
 		return sum, err
 	}
-
-	logger.Info("刷新股票列表")
-	stocks, err := client.FetchStocks(ctx)
-	if err != nil {
-		return sum, err
-	}
-	if err := st.UpsertStocks(ctx, stocks); err != nil {
-		return sum, err
-	}
-	logger.Info("股票列表已更新", "count", len(stocks))
+	s.logger.Info("股票列表已更新", "count", len(stocks))
 
 	stocks = selectStocks(stocks, opts.Codes, opts.Limit)
 	sum.Total = len(stocks)
@@ -106,20 +122,20 @@ func Run(ctx context.Context, cfg config.Config, opts Options, logger *slog.Logg
 		return sum, errors.New("没有匹配到任何股票")
 	}
 
-	states, err := st.LoadStates(ctx)
+	states, err := s.repo.LoadStates(ctx)
 	if err != nil {
 		return sum, err
 	}
 
-	now := time.Now().In(loc)
+	now := time.Now().In(s.loc)
 	dropDate := ""
 	if !dataFinal(now) {
 		dropDate = now.Format("2006-01-02")
 	}
 
-	logger.Info("开始同步日 K", "mode", opts.Mode, "stocks", sum.Total, "days", opts.Days, "concurrency", opts.Concurrency)
+	s.logger.Info("开始同步日 K", "mode", opts.Mode, "stocks", sum.Total, "days", opts.Days, "concurrency", opts.Concurrency)
 
-	jobs := make(chan source.Stock)
+	jobs := make(chan domain.Stock)
 	results := make(chan stockResult, opts.Concurrency)
 	var wg sync.WaitGroup
 
@@ -128,7 +144,7 @@ func Run(ctx context.Context, cfg config.Config, opts Options, logger *slog.Logg
 		go func() {
 			defer wg.Done()
 			for stock := range jobs {
-				r := syncOne(ctx, client, st, stock, opts, states[stock.Code], loc, dropDate)
+				r := s.syncOne(ctx, stock, opts, states[stock.Code], dropDate)
 				select {
 				case results <- r:
 				case <-ctx.Done():
@@ -159,9 +175,9 @@ func Run(ctx context.Context, cfg config.Config, opts Options, logger *slog.Logg
 		processed++
 		if r.Err != nil {
 			if sum.Failed < 20 {
-				logger.Warn("个股同步失败", "code", r.Code, "err", r.Err)
+				s.logger.Warn("个股同步失败", "code", r.Code, "err", r.Err)
 			} else {
-				logger.Debug("个股同步失败", "code", r.Code, "err", r.Err)
+				s.logger.Debug("个股同步失败", "code", r.Code, "err", r.Err)
 			}
 		}
 		switch r.Status {
@@ -174,7 +190,7 @@ func Run(ctx context.Context, cfg config.Config, opts Options, logger *slog.Logg
 			sum.Failed++
 		}
 		if processed%500 == 0 {
-			logger.Info("同步进度",
+			s.logger.Info("同步进度",
 				"processed", processed, "total", sum.Total,
 				"ok", sum.Synced, "empty", sum.Empty, "failed", sum.Failed,
 				"bars", sum.Bars)
@@ -191,17 +207,17 @@ func Run(ctx context.Context, cfg config.Config, opts Options, logger *slog.Logg
 	return sum, nil
 }
 
-func syncOne(ctx context.Context, client *source.Client, st *store.Store, stock source.Stock, opts Options, prior store.SyncState, loc *time.Location, dropDate string) stockResult {
+func (s *Sync) syncOne(ctx context.Context, stock domain.Stock, opts Options, prior domain.SyncState, dropDate string) stockResult {
 	lastDate := prior.LastDate
 	if opts.Mode == ModeIncr && lastDate == "" {
-		if d, err := st.LastTradeDate(ctx, stock.Code); err == nil {
+		if d, err := s.repo.LastTradeDate(ctx, stock.Code); err == nil {
 			lastDate = d
 		}
 	}
 
-	bars, err := fetchBars(ctx, client, stock, opts, lastDate, loc)
+	bars, err := s.fetchBars(ctx, stock, opts, lastDate)
 	if err != nil {
-		return failStock(ctx, st, stock.Code, prior, lastDate, err)
+		return s.failStock(ctx, stock.Code, prior, lastDate, err)
 	}
 
 	rows := BuildRows(bars, opts.Mode, opts.Days, lastDate, dropDate)
@@ -209,13 +225,13 @@ func syncOne(ctx context.Context, client *source.Client, st *store.Store, stock 
 		if prior.Status != "" && prior.Status != "error" && prior.LastDate == lastDate {
 			return stockResult{Code: stock.Code, Status: "empty"}
 		}
-		state := store.SyncState{
+		state := domain.SyncState{
 			Code:      stock.Code,
 			LastDate:  lastDate,
 			LastCount: 0,
 			Status:    "empty",
 		}
-		if err := st.SaveState(ctx, state); err != nil {
+		if err := s.repo.SaveState(ctx, state); err != nil {
 			return stockResult{Code: stock.Code, Status: "error", Err: err}
 		}
 		return stockResult{Code: stock.Code, Status: "empty"}
@@ -225,20 +241,20 @@ func syncOne(ctx context.Context, client *source.Client, st *store.Store, stock 
 	if lastDate > newLast {
 		newLast = lastDate
 	}
-	state := store.SyncState{
+	state := domain.SyncState{
 		Code:      stock.Code,
 		LastDate:  newLast,
 		LastCount: len(rows),
 		Status:    "ok",
 	}
-	if err := st.UpsertBars(ctx, stock.Code, rows, state); err != nil {
+	if err := s.repo.UpsertBars(ctx, stock.Code, rows, state); err != nil {
 		return stockResult{Code: stock.Code, Status: "error", Err: err}
 	}
 	return stockResult{Code: stock.Code, Status: "ok", Bars: len(rows)}
 }
 
-func failStock(ctx context.Context, st *store.Store, code string, prior store.SyncState, lastDate string, cause error) stockResult {
-	state := store.SyncState{
+func (s *Sync) failStock(ctx context.Context, code string, prior domain.SyncState, lastDate string, cause error) stockResult {
+	state := domain.SyncState{
 		Code:      code,
 		LastDate:  lastDate,
 		LastCount: prior.LastCount,
@@ -246,39 +262,39 @@ func failStock(ctx context.Context, st *store.Store, code string, prior store.Sy
 		Error:     cause.Error(),
 	}
 	if ctx.Err() == nil {
-		if err := st.SaveState(ctx, state); err != nil {
+		if err := s.repo.SaveState(ctx, state); err != nil {
 			cause = errors.Join(cause, err)
 		}
 	}
 	return stockResult{Code: code, Status: "error", Err: cause}
 }
 
-func fetchBars(ctx context.Context, client *source.Client, stock source.Stock, opts Options, lastDate string, loc *time.Location) ([]source.Bar, error) {
+func (s *Sync) fetchBars(ctx context.Context, stock domain.Stock, opts Options, lastDate string) ([]domain.Bar, error) {
 	if opts.Mode == ModeFull || lastDate == "" {
-		return client.FetchDailyBars(ctx, stock.Symbol, time.Time{}, time.Time{}, opts.Days+1)
+		return s.source.FetchDailyBars(ctx, stock.Symbol, time.Time{}, time.Time{}, opts.Days+1)
 	}
 
-	start, err := time.ParseInLocation("2006-01-02", lastDate, loc)
+	start, err := time.ParseInLocation("2006-01-02", lastDate, s.loc)
 	if err != nil {
-		return client.FetchDailyBars(ctx, stock.Symbol, time.Time{}, time.Time{}, opts.Days+1)
+		return s.source.FetchDailyBars(ctx, stock.Symbol, time.Time{}, time.Time{}, opts.Days+1)
 	}
 
-	now := time.Now().In(loc)
+	now := time.Now().In(s.loc)
 	gap := now.Sub(start)
 	maxGap := time.Duration(opts.Days) * 48 * time.Hour
 	if gap > maxGap || gap < -48*time.Hour {
-		return client.FetchDailyBars(ctx, stock.Symbol, time.Time{}, time.Time{}, opts.Days+1)
+		return s.source.FetchDailyBars(ctx, stock.Symbol, time.Time{}, time.Time{}, opts.Days+1)
 	}
 
 	startFetch := start.AddDate(0, 0, -10)
-	return client.FetchDailyBars(ctx, stock.Symbol, startFetch, now, 640)
+	return s.source.FetchDailyBars(ctx, stock.Symbol, startFetch, now, 640)
 }
 
 // BuildRows 从已按日期升序排列的 K 线中挑出需要入库的部分，并计算涨跌额/涨跌幅。
 // incremental 模式保留 date >= lastDate 的行，以便修正最近一根 K 线。
-func BuildRows(bars []source.Bar, mode Mode, days int, lastDate, dropDate string) []store.KlineRow {
+func BuildRows(bars []domain.Bar, mode Mode, days int, lastDate, dropDate string) []domain.KlineRow {
 	if dropDate != "" {
-		filtered := make([]source.Bar, 0, len(bars))
+		filtered := make([]domain.Bar, 0, len(bars))
 		for _, b := range bars {
 			if b.Date != dropDate {
 				filtered = append(filtered, b)
@@ -302,7 +318,7 @@ func BuildRows(bars []source.Bar, mode Mode, days int, lastDate, dropDate string
 		}
 	}
 
-	rows := make([]store.KlineRow, 0, len(bars)-startIdx)
+	rows := make([]domain.KlineRow, 0, len(bars)-startIdx)
 	for i := startIdx; i < len(bars); i++ {
 		b := bars[i]
 
@@ -315,7 +331,7 @@ func BuildRows(bars []source.Bar, mode Mode, days int, lastDate, dropDate string
 			pct = &p
 		}
 
-		rows = append(rows, store.KlineRow{
+		rows = append(rows, domain.KlineRow{
 			Date:      b.Date,
 			Open:      b.Open,
 			High:      b.High,
@@ -329,7 +345,7 @@ func BuildRows(bars []source.Bar, mode Mode, days int, lastDate, dropDate string
 	return rows
 }
 
-func selectStocks(stocks []source.Stock, codes []string, limit int) []source.Stock {
+func selectStocks(stocks []domain.Stock, codes []string, limit int) []domain.Stock {
 	out := stocks
 
 	if len(codes) > 0 {
@@ -340,7 +356,7 @@ func selectStocks(stocks []source.Stock, codes []string, limit int) []source.Sto
 				want[c] = true
 			}
 		}
-		filtered := make([]source.Stock, 0, len(want))
+		filtered := make([]domain.Stock, 0, len(want))
 		for _, s := range stocks {
 			if want[s.Code] || want[strings.ToLower(s.Symbol)] {
 				filtered = append(filtered, s)

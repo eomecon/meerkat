@@ -1,0 +1,133 @@
+package domain
+
+import (
+	"errors"
+	"time"
+)
+
+// ErrNotFound 表示查询的记录不存在。
+var ErrNotFound = errors.New("记录不存在")
+
+// Stock 表示 A 股股票的基础信息。
+type Stock struct {
+	Code   string `json:"code"`
+	Symbol string `json:"symbol"`
+	Name   string `json:"name"`
+	Market string `json:"market"`
+}
+
+// Bar 是一根未复权的日 K 线，Volume 单位为手。
+type Bar struct {
+	Date   string
+	Open   float64
+	High   float64
+	Low    float64
+	Close  float64
+	Volume float64
+}
+
+// KlineRow 是待写入 kline 表的一行数据，Change/PctChange 未知时为 nil。
+type KlineRow struct {
+	Date      string
+	Open      float64
+	High      float64
+	Low       float64
+	Close     float64
+	Volume    int64
+	Change    *float64
+	PctChange *float64
+}
+
+// SyncState 记录每只股票最近一次同步结果。
+type SyncState struct {
+	Code      string `json:"code"`
+	LastDate  string `json:"last_date"`
+	LastCount int    `json:"last_count"`
+	Status    string `json:"status"`
+	Error     string `json:"error"`
+}
+
+// Mover 是涨跌幅榜中的一只股票。
+type Mover struct {
+	Code      string  `json:"code"`
+	Name      string  `json:"name"`
+	Symbol    string  `json:"symbol"`
+	Close     float64 `json:"close"`
+	Change    float64 `json:"change"`
+	PctChange float64 `json:"pct_change"`
+	Volume    int64   `json:"volume"`
+}
+
+// SyncError 是一条同步失败记录。
+type SyncError struct {
+	Code     string    `json:"code"`
+	LastDate string    `json:"last_date"`
+	Error    string    `json:"error"`
+	LastRun  time.Time `json:"-"`
+}
+
+// SyncSummary 汇总同步状态。
+type SyncSummary struct {
+	Total   int         `json:"total"`
+	OK      int         `json:"ok"`
+	Empty   int         `json:"empty"`
+	Error   int         `json:"error"`
+	LastRun time.Time   `json:"-"`
+	Errors  []SyncError `json:"errors"`
+}
+
+// Overview 是行情看板首页所需的聚合数据。
+type Overview struct {
+	LatestDate string      `json:"latest_date"`
+	StockCount int         `json:"stock_count"`
+	Covered    int         `json:"covered"`
+	Up         int         `json:"up"`
+	Down       int         `json:"down"`
+	Flat       int         `json:"flat"`
+	Volume     int64       `json:"volume"`
+	Sync       SyncSummary `json:"sync"`
+	Gainers    []Mover     `json:"gainers"`
+	Losers     []Mover     `json:"losers"`
+}
+
+// StockQuote 是股票列表中的一行，包含最近交易日的快照。
+type StockQuote struct {
+	Code      string   `json:"code"`
+	Symbol    string   `json:"symbol"`
+	Name      string   `json:"name"`
+	Market    string   `json:"market"`
+	TradeDate string   `json:"trade_date"`
+	Close     *float64 `json:"close"`
+	Change    *float64 `json:"change"`
+	PctChange *float64 `json:"pct_change"`
+	Volume    *int64   `json:"volume"`
+}
+
+// StockPage 是分页后的股票列表。
+type StockPage struct {
+	Total    int          `json:"total"`
+	Page     int          `json:"page"`
+	PageSize int          `json:"page_size"`
+	Items    []StockQuote `json:"items"`
+}
+
+// KlinePoint 是一根用于展示的日 K 线。
+type KlinePoint struct {
+	Date      string   `json:"date"`
+	Open      float64  `json:"open"`
+	High      float64  `json:"high"`
+	Low       float64  `json:"low"`
+	Close     float64  `json:"close"`
+	Volume    int64    `json:"volume"`
+	Change    *float64 `json:"change"`
+	PctChange *float64 `json:"pct_change"`
+}
+
+// KlineSeries 是某只股票的日 K 序列及基础信息。
+type KlineSeries struct {
+	Code   string       `json:"code"`
+	Symbol string       `json:"symbol"`
+	Name   string       `json:"name"`
+	Market string       `json:"market"`
+	Items  []KlinePoint `json:"items"`
+}

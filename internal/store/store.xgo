@@ -7,7 +7,7 @@ import (
 	surrealdb "github.com/surrealdb/surrealdb.go"
 
 	"github.com/eomecon/meerkat/internal/config"
-	"github.com/eomecon/meerkat/internal/source"
+	"github.com/eomecon/meerkat/internal/domain"
 )
 
 const schemaSQL = `
@@ -70,27 +70,7 @@ INSERT INTO sync_state $rows ON DUPLICATE KEY UPDATE
   last_run = time::now();
 `
 
-// KlineRow 是待写入 kline 表的一行数据，Change/PctChange 未知时为 nil。
-type KlineRow struct {
-	Date      string
-	Open      float64
-	High      float64
-	Low       float64
-	Close     float64
-	Volume    int64
-	Change    *float64
-	PctChange *float64
-}
-
-// SyncState 记录每只股票最近一次同步结果。
-type SyncState struct {
-	Code      string `json:"code"`
-	LastDate  string `json:"last_date"`
-	LastCount int    `json:"last_count"`
-	Status    string `json:"status"`
-	Error     string `json:"error"`
-}
-
+// Store 是 SurrealDB 仓储实现。
 type Store struct {
 	db *surrealdb.DB
 }
@@ -129,7 +109,7 @@ func (s *Store) EnsureSchema(ctx context.Context) error {
 }
 
 // UpsertStocks 批量写入/更新股票基础信息。
-func (s *Store) UpsertStocks(ctx context.Context, stocks []source.Stock) error {
+func (s *Store) UpsertStocks(ctx context.Context, stocks []domain.Stock) error {
 	const chunkSize = 500
 
 	for start := 0; start < len(stocks); start += chunkSize {
@@ -155,7 +135,7 @@ func (s *Store) UpsertStocks(ctx context.Context, stocks []source.Stock) error {
 }
 
 // UpsertBars 批量写入/更新某只股票的日 K 线，并更新同步状态。
-func (s *Store) UpsertBars(ctx context.Context, code string, rows []KlineRow, state SyncState) error {
+func (s *Store) UpsertBars(ctx context.Context, code string, rows []domain.KlineRow, state domain.SyncState) error {
 	const chunkSize = 200
 
 	for start := 0; start < len(rows); start += chunkSize {
@@ -178,7 +158,7 @@ func (s *Store) UpsertBars(ctx context.Context, code string, rows []KlineRow, st
 	return nil
 }
 
-func (s *Store) SaveState(ctx context.Context, state SyncState) error {
+func (s *Store) SaveState(ctx context.Context, state domain.SyncState) error {
 	row := map[string]any{
 		"id":         state.Code,
 		"code":       state.Code,
@@ -201,14 +181,14 @@ func (s *Store) SaveState(ctx context.Context, state SyncState) error {
 }
 
 // LoadStates 一次性载入所有股票的同步状态。
-func (s *Store) LoadStates(ctx context.Context) (map[string]SyncState, error) {
-	res, err := surrealdb.Query[[]SyncState](ctx, s.db,
+func (s *Store) LoadStates(ctx context.Context) (map[string]domain.SyncState, error) {
+	res, err := surrealdb.Query[[]domain.SyncState](ctx, s.db,
 		"SELECT code, last_date, last_count, status FROM sync_state;", nil)
 	if err != nil {
 		return nil, fmt.Errorf("读取同步状态失败: %w", err)
 	}
 
-	out := make(map[string]SyncState)
+	out := make(map[string]domain.SyncState)
 	if len(*res) == 0 {
 		return out, nil
 	}
@@ -232,7 +212,7 @@ func (s *Store) LastTradeDate(ctx context.Context, code string) (string, error) 
 	return (*res)[0].Result[0], nil
 }
 
-func klineRowMap(code string, r KlineRow) map[string]any {
+func klineRowMap(code string, r domain.KlineRow) map[string]any {
 	row := map[string]any{
 		"id":         code + "_" + r.Date,
 		"code":       code,

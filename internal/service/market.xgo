@@ -1,0 +1,72 @@
+package service
+
+import (
+	"context"
+	"strings"
+
+	"github.com/eomecon/meerkat/internal/domain"
+)
+
+// MarketRepository 是行情查询所需的持久化接口，由 store 层实现。
+type MarketRepository interface {
+	Overview(ctx context.Context) (domain.Overview, error)
+	ListStocks(ctx context.Context, keyword string, page, pageSize int) (domain.StockPage, error)
+	Kline(ctx context.Context, code string, days int) (domain.KlineSeries, error)
+}
+
+// Market 提供行情看板的应用服务。
+type Market struct {
+	repo MarketRepository
+}
+
+func NewMarket(repo MarketRepository) *Market {
+	return &Market{repo: repo}
+}
+
+func (m *Market) Overview(ctx context.Context) (domain.Overview, error) {
+	out, err := m.repo.Overview(ctx)
+	if err != nil {
+		return out, err
+	}
+	if out.Gainers == nil {
+		out.Gainers = []domain.Mover{}
+	}
+	if out.Losers == nil {
+		out.Losers = []domain.Mover{}
+	}
+	if out.Sync.Errors == nil {
+		out.Sync.Errors = []domain.SyncError{}
+	}
+	return out, nil
+}
+
+func (m *Market) ListStocks(ctx context.Context, keyword string, page, pageSize int) (domain.StockPage, error) {
+	if page < 1 {
+		page = 1
+	}
+	if pageSize < 1 {
+		pageSize = 50
+	}
+	out, err := m.repo.ListStocks(ctx, strings.TrimSpace(keyword), page, pageSize)
+	if err != nil {
+		return out, err
+	}
+	if out.Items == nil {
+		out.Items = []domain.StockQuote{}
+	}
+	return out, nil
+}
+
+func (m *Market) Kline(ctx context.Context, code string, days int) (domain.KlineSeries, error) {
+	if days < 1 {
+		days = 120
+	}
+	out, err := m.repo.Kline(ctx, code, days)
+	if err != nil {
+		return out, err
+	}
+	if out.Items == nil {
+		out.Items = []domain.KlinePoint{}
+	}
+	return out, nil
+}

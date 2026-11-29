@@ -13,15 +13,15 @@ import (
 	"testing"
 	"time"
 
-	"github.com/eomecon/meerkat/internal/store"
+	"github.com/eomecon/meerkat/internal/domain"
 )
 
 type fakeStore struct {
-	overview    store.Overview
+	overview    domain.Overview
 	overviewErr error
-	page        store.StockPage
+	page        domain.StockPage
 	pageErr     error
-	series      store.KlineSeries
+	series      domain.KlineSeries
 	klineErr    error
 
 	gotKeyword  string
@@ -31,27 +31,27 @@ type fakeStore struct {
 	gotDays     int
 }
 
-func (f *fakeStore) Overview(context.Context) (store.Overview, error) {
+func (f *fakeStore) Overview(context.Context) (domain.Overview, error) {
 	return f.overview, f.overviewErr
 }
 
-func (f *fakeStore) ListStocks(_ context.Context, keyword string, page, pageSize int) (store.StockPage, error) {
+func (f *fakeStore) ListStocks(_ context.Context, keyword string, page, pageSize int) (domain.StockPage, error) {
 	f.gotKeyword = keyword
 	f.gotPage = page
 	f.gotPageSize = pageSize
 	return f.page, f.pageErr
 }
 
-func (f *fakeStore) Kline(_ context.Context, code string, days int) (store.KlineSeries, error) {
+func (f *fakeStore) Kline(_ context.Context, code string, days int) (domain.KlineSeries, error) {
 	f.gotCode = code
 	f.gotDays = days
 	return f.series, f.klineErr
 }
 
-func newTestServer(t *testing.T, st DataStore) *Server {
+func newTestServer(t *testing.T, market MarketService) *Server {
 	t.Helper()
 	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
-	server, err := New(st, logger, time.FixedZone("CST", 8*60*60))
+	server, err := New(market, logger, time.FixedZone("CST", 8*60*60))
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -68,7 +68,7 @@ func doRequest(t *testing.T, server *Server, method, target string) *httptest.Re
 
 func decodeJSON(t *testing.T, rec *httptest.ResponseRecorder, out any) {
 	t.Helper()
-	if ct := rec.Header().Get("Content-Type"); ct != "application/json; charset=utf-8" {
+	if ct := rec.Header().Get("Content-Type"); !strings.HasPrefix(ct, "application/json") {
 		t.Fatalf("Content-Type = %q", ct)
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), out); err != nil {
@@ -82,7 +82,7 @@ func ptr[T any](v T) *T {
 
 func TestOverviewEndpoint(t *testing.T) {
 	lastRun := time.Date(2026, 11, 29, 1, 3, 29, 0, time.UTC)
-	st := &fakeStore{overview: store.Overview{
+	st := &fakeStore{overview: domain.Overview{
 		LatestDate: "2026-11-27",
 		StockCount: 5580,
 		Covered:    5575,
@@ -90,21 +90,21 @@ func TestOverviewEndpoint(t *testing.T) {
 		Down:       182,
 		Flat:       13,
 		Volume:     7668551580,
-		Sync: store.SyncSummary{
+		Sync: domain.SyncSummary{
 			Total:   5580,
 			OK:      5575,
 			Empty:   3,
 			Error:   2,
 			LastRun: lastRun,
-			Errors: []store.SyncError{{
+			Errors: []domain.SyncError{{
 				Code:     "000001",
 				LastDate: "2026-11-26",
 				Error:    "请求超时",
 				LastRun:  lastRun,
 			}},
 		},
-		Gainers: []store.Mover{{Code: "920298", Name: "腾信精密", Symbol: "bj920298", Close: 93.08, Change: 21.48, PctChange: 30, Volume: 40041}},
-		Losers:  []store.Mover{{Code: "001219", Name: "青岛食品", Symbol: "sz001219", Close: 17.39, Change: -1.93, PctChange: -9.9896, Volume: 12345}},
+		Gainers: []domain.Mover{{Code: "920298", Name: "腾信精密", Symbol: "bj920298", Close: 93.08, Change: 21.48, PctChange: 30, Volume: 40041}},
+		Losers:  []domain.Mover{{Code: "001219", Name: "青岛食品", Symbol: "sz001219", Close: 17.39, Change: -1.93, PctChange: -9.9896, Volume: 12345}},
 	}}
 	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/overview")
 
@@ -122,16 +122,16 @@ func TestOverviewEndpoint(t *testing.T) {
 	}
 
 	var body struct {
-		LatestDate string        `json:"latest_date"`
-		StockCount int           `json:"stock_count"`
-		Covered    int           `json:"covered"`
-		Up         int           `json:"up"`
-		Down       int           `json:"down"`
-		Flat       int           `json:"flat"`
-		Volume     int64         `json:"volume"`
-		Sync       syncResponse  `json:"sync"`
-		Gainers    []store.Mover `json:"gainers"`
-		Losers     []store.Mover `json:"losers"`
+		LatestDate string         `json:"latest_date"`
+		StockCount int            `json:"stock_count"`
+		Covered    int            `json:"covered"`
+		Up         int            `json:"up"`
+		Down       int            `json:"down"`
+		Flat       int            `json:"flat"`
+		Volume     int64          `json:"volume"`
+		Sync       syncResponse   `json:"sync"`
+		Gainers    []domain.Mover `json:"gainers"`
+		Losers     []domain.Mover `json:"losers"`
 	}
 	decodeJSON(t, rec, &body)
 
@@ -159,7 +159,7 @@ func TestOverviewEndpoint(t *testing.T) {
 }
 
 func TestOverviewNilListsEncodeAsArrays(t *testing.T) {
-	st := &fakeStore{overview: store.Overview{LatestDate: "2026-11-27"}}
+	st := &fakeStore{overview: domain.Overview{LatestDate: "2026-11-27"}}
 	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/overview")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
@@ -190,17 +190,17 @@ func TestOverviewRejectsNonGET(t *testing.T) {
 	if rec.Code != http.StatusMethodNotAllowed {
 		t.Fatalf("status = %d", rec.Code)
 	}
-	if got := rec.Header().Get("Allow"); got != http.MethodGet {
+	if got := rec.Header().Get("Allow"); !strings.Contains(got, http.MethodGet) {
 		t.Fatalf("Allow = %q", got)
 	}
 }
 
 func TestStocksEndpoint(t *testing.T) {
-	st := &fakeStore{page: store.StockPage{
+	st := &fakeStore{page: domain.StockPage{
 		Total:    5580,
 		Page:     2,
 		PageSize: 50,
-		Items: []store.StockQuote{{
+		Items: []domain.StockQuote{{
 			Code:      "000099",
 			Symbol:    "sz000099",
 			Name:      "中信海直",
@@ -222,7 +222,7 @@ func TestStocksEndpoint(t *testing.T) {
 		t.Fatalf("store args = %q %d %d", st.gotKeyword, st.gotPage, st.gotPageSize)
 	}
 
-	var body store.StockPage
+	var body domain.StockPage
 	decodeJSON(t, rec, &body)
 	if body.Total != 5580 || body.Page != 2 || len(body.Items) != 1 {
 		t.Fatalf("unexpected page: %+v", body)
@@ -266,7 +266,7 @@ func TestStocksValidation(t *testing.T) {
 }
 
 func TestStocksNilItemsEncodeAsArray(t *testing.T) {
-	st := &fakeStore{page: store.StockPage{Total: 0, Page: 1, PageSize: 50}}
+	st := &fakeStore{page: domain.StockPage{Total: 0, Page: 1, PageSize: 50}}
 	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/stocks?page_size=50")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
@@ -277,12 +277,12 @@ func TestStocksNilItemsEncodeAsArray(t *testing.T) {
 }
 
 func TestKlineEndpoint(t *testing.T) {
-	st := &fakeStore{series: store.KlineSeries{
+	st := &fakeStore{series: domain.KlineSeries{
 		Code:   "600000",
 		Symbol: "sh600000",
 		Name:   "浦发银行",
 		Market: "sh",
-		Items: []store.KlinePoint{{
+		Items: []domain.KlinePoint{{
 			Date:      "2026-11-27",
 			Open:      10.69,
 			High:      10.72,
@@ -302,7 +302,7 @@ func TestKlineEndpoint(t *testing.T) {
 		t.Fatalf("store args = %q %d", st.gotCode, st.gotDays)
 	}
 
-	var body store.KlineSeries
+	var body domain.KlineSeries
 	decodeJSON(t, rec, &body)
 	if body.Code != "600000" || body.Name != "浦发银行" || len(body.Items) != 1 {
 		t.Fatalf("unexpected series: %+v", body)
@@ -313,7 +313,7 @@ func TestKlineEndpoint(t *testing.T) {
 }
 
 func TestKlineDefaults(t *testing.T) {
-	st := &fakeStore{series: store.KlineSeries{Code: "600000"}}
+	st := &fakeStore{series: domain.KlineSeries{Code: "600000"}}
 	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/kline?code=600000")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d", rec.Code)
@@ -328,7 +328,7 @@ func TestKlineDefaults(t *testing.T) {
 
 func TestKlineErrors(t *testing.T) {
 	t.Run("not found", func(t *testing.T) {
-		st := &fakeStore{klineErr: store.ErrNotFound}
+		st := &fakeStore{klineErr: domain.ErrNotFound}
 		rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/kline?code=999999")
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("status = %d", rec.Code)
@@ -420,7 +420,10 @@ func TestHealthAndStatic(t *testing.T) {
 		}
 	}
 
-	for _, asset := range []string{"/style.css", "/app.js", "/favicon.svg", "/vendor/echarts.min.js"} {
+	for _, asset := range []string{
+		"/style.css", "/app.js", "/favicon.svg", "/vendor/echarts.min.js",
+		"/js/api.js", "/js/model.js", "/js/view.js", "/js/presenter.js",
+	} {
 		rec = doRequest(t, server, http.MethodGet, asset)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s status = %d", asset, rec.Code)
