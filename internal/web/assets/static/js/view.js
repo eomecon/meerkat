@@ -586,8 +586,8 @@ export class DashboardView {
     d.rankRows.replaceChildren();
     d.rankDate.textContent = latestDate ? '数据截至 ' + latestDate : '';
     d.rankSub.textContent = list.length
-      ? '按 flytrap 多指标共振评分从高到低 · 前 ' + list.length + ' 只'
-      : '按 flytrap 多指标共振评分从高到低';
+      ? '按多指标共振分数排序，仅为指标展示 · 前 ' + list.length + ' 只'
+      : '按多指标共振分数排序，仅为指标展示';
 
     if (!list.length) {
       const tr = document.createElement('tr');

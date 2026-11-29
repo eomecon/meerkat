@@ -16,7 +16,7 @@ An A-share daily K-line data sync service. Built with [XGo](https://github.com/g
 - **Multi-source fallback**: the Tencent daily K-line endpoint picks the best channel for Shanghai/Shenzhen vs. Beijing, and falls back to alternate domains and Sina on failure.
 - **Stock classification**: industry, region, and concept tags from Eastmoney, refreshed with the stock list; a classification fetch failure is logged without failing the K-line sync.
 - **Resonance signal**: integrates [flytrap](https://github.com/eomecon/flytrap) to combine EMA, MACD, KDJ, BOLL, RSI, OBV, and SAR into a score, direction, alignment, and ATR-based stop-loss reference.
-- **Resonance ranking**: recomputes the whole market's latest signals after each sync and shows the top 10 by score on the dashboard.
+- **Resonance indicator board**: recomputes the whole market's latest signals after each sync and shows the top 10 by score on the dashboard, as indicator display only — not a basis for market timing.
 - **Resilience**: HTTP timeouts/retries, rate limiting, per-stock failures do not abort the run, and failure state is persisted.
 - **Self-healing**: when sync state is lost, falls back to the latest date in `kline`; missing ranges are filled on the next run.
 - **Dashboard**: embedded web page with market overview, gainers/losers, stock search, and per-stock daily candlesticks; no separate frontend build.
@@ -109,7 +109,7 @@ The page is served directly by the Go service; static assets are compiled into t
 - Per-stock daily K: candlesticks, volume, MA5/10/20/60, zoom, 1M / 3M / 6M / 1Y ranges, and industry/region/concept tags.
 - Resonance signal: buy / sell / neutral, score, alignment, ATR%, and stop-loss reference above the chart, with each indicator's vote.
 - Gainers/losers: top gainers and losers for the latest trading day; click to switch stocks.
-- Resonance ranking: top 10 stocks by flytrap resonance score, with direction, alignment, close, and stop-loss; click to switch stocks.
+- Resonance indicator board: top 10 stocks by flytrap resonance score, with direction, alignment, close, and stop-loss; click to switch stocks. Indicator display only — not a basis for market timing.
 - Stock list: search by code, name, or industry, paginated, with industry and latest-day quotes.
 - Sync status: success / empty / failed counts, last sync time, and failure details.
 
@@ -118,7 +118,7 @@ The page is served directly by the Go service; static assets are compiled into t
 | Method | Path | Description |
 | --- | --- | --- |
 | GET | `/api/health` | Health check |
-| GET | `/api/overview` | Market overview, movers, resonance ranking, and sync status |
+| GET | `/api/overview` | Market overview, movers, resonance indicator board, and sync status |
 | GET | `/api/stocks?q=&page=1&page_size=50` | Paginated stock list with industry/region and latest quotes |
 | GET | `/api/kline?code=600000&days=120` | Daily K-line series, industry/region/concept classification, and the latest resonance signal |
 
@@ -135,7 +135,7 @@ The service listens on `127.0.0.1:8080` by default and has no built-in authentic
 - Defaults: EMA 12/26, MACD 12/26/9, KDJ 9/3/3, BOLL 20/2, ATR 14, RSI 14, OBV 30, SAR 0.02/0.2; buy threshold 40, sell threshold -40, minimum alignment 0.5.
 - The signal always uses the latest 120 bars at most, independent of the chart range; the first 33 bars are warm-up and `ready=true` starts at bar 34.
 - The per-stock chart signal is computed at query time. After each full or incremental sync, the service also recomputes the whole market's latest signal from the stored K-lines, writes it to the `signal` table, and exposes the top 10 by score through `/api/overview`. Targeted debug runs (`--codes` / `--limit`) skip this refresh.
-- Only ready, unfiltered signals participate in the ranking; a failed ranking refresh keeps the previous snapshot and does not fail the K-line sync.
+- Only ready, unfiltered signals participate in the board; a failed board refresh keeps the previous snapshot and does not fail the K-line sync.
 
 ## CLI
 
@@ -226,7 +226,7 @@ Record ID is `kline:⟨code_date⟩`, with indexes on `(code, trade_date)` and `
 | `stop_loss` | number | ATR-based stop-loss reference |
 | `updated_at` | datetime | Last refresh time |
 
-Record ID is `signal:⟨code⟩`; the table keeps one row per stock and has an index on `score`. The ranking query only reads `ready = true` and `filtered = false`, ordered by `score DESC`.
+Record ID is `signal:⟨code⟩`; the table keeps one row per stock and has an index on `score`. The board query only reads `ready = true` and `filtered = false`, ordered by `score DESC`.
 
 ### `sync_state`: sync state
 
@@ -284,7 +284,7 @@ ORDER BY stocks DESC;
 - Runs before 15:30 on a trading day do not write the current day's still-forming K-line.
 - New listings and suspended stocks may return fewer than 120 bars; the available count is written as-is.
 - Industry, region, and concept tags come from Eastmoney's public quote list and are refreshed with the stock list on every sync. A classification failure is logged and preserves previously stored values; it does not fail the run.
-- The per-stock signal is computed at query time from the latest 120 bars at most; it stays in warm-up until 34 bars are available. The market-wide ranking is a snapshot refreshed after each full-market sync, so it reflects the latest stored trading day. Technical indicators are lagging and the signal is for research only.
+- The per-stock signal is computed at query time from the latest 120 bars at most; it stays in warm-up until 34 bars are available. The market-wide ranking is a snapshot refreshed after each full-market sync, so it reflects the latest stored trading day. Technical indicators are lagging and the signal is for research only; the board is indicator display only — not a basis for market timing.
 - Full sync refreshes the stock list and overwrites existing data in the window; incremental sync rewrites the latest bar to correct it.
 - Public endpoints may rate-limit or change; tune `SYNC_RATE_LIMIT` and `SYNC_CONCURRENCY` to adjust fetch speed.
 
