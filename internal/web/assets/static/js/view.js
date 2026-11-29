@@ -8,6 +8,7 @@ const MA_PERIODS = [5, 10, 20, 60];
 const UP_COLOR = '#f6465d';
 const DOWN_COLOR = '#0ecb81';
 const FLAT_COLOR = '#8b98ab';
+const SIGNAL_LABELS = { buy: '买入', sell: '卖出', neutral: '中性' };
 
 const intFormatter = new Intl.NumberFormat('zh-CN');
 
@@ -346,6 +347,10 @@ export class DashboardView {
       moversTabs: $('movers-tabs'),
       moversList: $('movers-list'),
 
+      rankRows: $('rank-rows'),
+      rankSub: $('rank-sub'),
+      rankDate: $('rank-date'),
+
       syncChip: $('sync-chip'),
       syncOk: $('sync-ok'),
       syncEmpty: $('sync-empty'),
@@ -479,6 +484,7 @@ export class DashboardView {
     d.syncPill.title = sync.last_run ? '最近同步：' + sync.last_run : '同步状态';
 
     this.renderSync(sync);
+    this.renderRanking(data.signals || [], data.latest_date);
 
     if (hasData) {
       this.hideBanner();
@@ -572,6 +578,80 @@ export class DashboardView {
       li.append(btn);
       d.moversList.append(li);
     });
+  }
+
+  renderRanking(items, latestDate) {
+    const d = this.dom;
+    const list = Array.isArray(items) ? items : [];
+    d.rankRows.replaceChildren();
+    d.rankDate.textContent = latestDate ? '数据截至 ' + latestDate : '';
+    d.rankSub.textContent = list.length
+      ? '按 flytrap 多指标共振评分从高到低 · 前 ' + list.length + ' 只'
+      : '按 flytrap 多指标共振评分从高到低';
+
+    if (!list.length) {
+      const tr = document.createElement('tr');
+      const td = el('td', 'table-empty', '暂无评分数据，请先运行同步任务生成共振信号');
+      td.colSpan = 9;
+      tr.append(td);
+      d.rankRows.append(tr);
+      return;
+    }
+
+    for (const item of list) {
+      const tr = document.createElement('tr');
+      tr.dataset.code = item.code;
+      tr.addEventListener('click', () => this.emit('selectStock', item.code, item.name));
+
+      const rankTd = document.createElement('td');
+      rankTd.className = 'rank-col';
+      rankTd.append(el('span', 'rank-no', String(item.rank || 0).padStart(2, '0')));
+      tr.append(rankTd);
+
+      const codeTd = document.createElement('td');
+      const codeBtn = el('button', 'code-btn', item.code);
+      codeBtn.type = 'button';
+      codeBtn.setAttribute('aria-label', '查看 ' + (item.name || item.code) + ' 的 K 线');
+      codeBtn.addEventListener('click', (event) => {
+        event.stopPropagation();
+        this.emit('selectStock', item.code, item.name);
+      });
+      codeTd.append(codeBtn);
+      tr.append(codeTd);
+
+      const nameTd = document.createElement('td');
+      nameTd.append(el('span', 'stock-name', item.name || item.code));
+      tr.append(nameTd);
+
+      const industryTd = el('td', 'col-industry');
+      industryTd.append(el('span', 'industry-cell', item.industry || '—'));
+      tr.append(industryTd);
+
+      const scoreTd = el('td', 'num');
+      scoreTd.append(el('span', 'rank-score ' + dirClass(Number(item.score)), fmtSigned(Number(item.score))));
+      tr.append(scoreTd);
+
+      const direction = item.direction === 'buy' || item.direction === 'sell' ? item.direction : 'neutral';
+      const dirTd = document.createElement('td');
+      dirTd.append(el('span', 'rank-dir is-' + direction, SIGNAL_LABELS[direction]));
+      tr.append(dirTd);
+
+      const alignment = Number(item.alignment);
+      const alignTd = el('td', 'num col-align');
+      alignTd.append(el('span', 'rank-align', Number.isFinite(alignment) ? Math.round(alignment * 100) + '%' : '—'));
+      tr.append(alignTd);
+
+      const closeTd = el('td', 'num');
+      closeTd.append(el('span', 'price', fmtPrice(Number(item.close))));
+      tr.append(closeTd);
+
+      const stopLoss = Number(item.stop_loss);
+      const stopTd = el('td', 'num col-stop');
+      stopTd.append(el('span', 'rank-stop', stopLoss > 0 ? fmtPrice(stopLoss) : '—'));
+      tr.append(stopTd);
+
+      d.rankRows.append(tr);
+    }
   }
 
   renderTableLoading({ query, page, pages }) {
@@ -722,15 +802,17 @@ export class DashboardView {
   }
 
   updateSelectedRow(selected) {
-    for (const tr of this.dom.stockRows.querySelectorAll('tr[data-code]')) {
-      const active = tr.dataset.code === selected;
-      tr.classList.toggle('is-selected', active);
-      const btn = tr.querySelector('.code-btn');
-      if (!btn) continue;
-      if (active) {
-        btn.setAttribute('aria-current', 'true');
-      } else {
-        btn.removeAttribute('aria-current');
+    for (const rows of [this.dom.stockRows, this.dom.rankRows]) {
+      for (const tr of rows.querySelectorAll('tr[data-code]')) {
+        const active = tr.dataset.code === selected;
+        tr.classList.toggle('is-selected', active);
+        const btn = tr.querySelector('.code-btn');
+        if (!btn) continue;
+        if (active) {
+          btn.setAttribute('aria-current', 'true');
+        } else {
+          btn.removeAttribute('aria-current');
+        }
       }
     }
   }

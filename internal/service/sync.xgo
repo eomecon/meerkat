@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/eomecon/meerkat/internal/analysis"
 	"github.com/eomecon/meerkat/internal/domain"
 )
 
@@ -46,6 +47,7 @@ type Summary struct {
 	Failed     int
 	Bars       int
 	Classified int
+	Signals    int
 	Duration   time.Duration
 }
 
@@ -65,6 +67,8 @@ type SyncRepository interface {
 	LastTradeDate(ctx context.Context, code string) (string, error)
 	UpsertBars(ctx context.Context, code string, rows []domain.KlineRow, state domain.SyncState) error
 	SaveState(ctx context.Context, state domain.SyncState) error
+	LoadSignalBars(ctx context.Context, days int) (map[string][]domain.KlinePoint, error)
+	UpsertSignals(ctx context.Context, items []domain.SignalSnapshot) error
 }
 
 // Sync 编排股票列表刷新、日 K 拉取、增量计算与幂等写入。
@@ -202,6 +206,10 @@ func (s *Sync) Run(ctx context.Context, opts Options) (Summary, error) {
 		}
 	}
 
+	if ctx.Err() == nil && len(opts.Codes) == 0 && opts.Limit == 0 {
+		sum.Signals = s.refreshSignals(ctx)
+	}
+
 	sum.Duration = time.Since(started)
 	if err := ctx.Err(); err != nil {
 		return sum, err
@@ -232,6 +240,54 @@ func (s *Sync) refreshClassifications(ctx context.Context, stocks []domain.Stock
 	}
 	s.logger.Info("个股分类已更新", "count", len(classified))
 	return len(classified)
+}
+
+// refreshSignals 基于入库后的全市场最近 K 线重算共振信号；失败时保留已有信号，不影响日 K 同步。
+func (s *Sync) refreshSignals(ctx context.Context) int {
+	s.logger.Info("刷新共振信号")
+	series, err := s.repo.LoadSignalBars(ctx, analysis.SignalWindow)
+	if err != nil {
+		s.logger.Warn("读取信号 K 线失败，保留已有信号", "err", err)
+		return 0
+	}
+	if len(series) == 0 {
+		s.logger.Warn("没有可用于计算共振信号的 K 线")
+		return 0
+	}
+
+	items := make([]domain.SignalSnapshot, 0, len(series))
+	for code, bars := range series {
+		if len(bars) == 0 {
+			continue
+		}
+		signal := analysis.Resonance(bars)
+		if signal == nil {
+			continue
+		}
+		items = append(items, domain.SignalSnapshot{
+			Code:      code,
+			TradeDate: bars[len(bars)-1].Date,
+			Direction: signal.Direction,
+			Score:     signal.Score,
+			Alignment: signal.Alignment,
+			Ready:     signal.Ready,
+			Filtered:  signal.Filtered,
+			Close:     signal.Close,
+			ATR:       signal.ATR,
+			ATRPct:    signal.ATRPct,
+			StopLoss:  signal.StopLoss,
+		})
+	}
+	if len(items) == 0 {
+		s.logger.Warn("没有生成有效的共振信号")
+		return 0
+	}
+	if err := s.repo.UpsertSignals(ctx, items); err != nil {
+		s.logger.Warn("共振信号写入失败，保留已有信号", "err", err)
+		return 0
+	}
+	s.logger.Info("共振信号已更新", "count", len(items))
+	return len(items)
 }
 
 func applyClassifications(stocks []domain.Stock, items []domain.StockClassification) []domain.Stock {

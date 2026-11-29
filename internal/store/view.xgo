@@ -44,6 +44,7 @@ func (s *Store) Overview(ctx context.Context) (domain.Overview, error) {
 		Sync:    domain.SyncSummary{Errors: []domain.SyncError{}},
 		Gainers: []domain.Mover{},
 		Losers:  []domain.Mover{},
+		Signals: []domain.SignalRank{},
 	}
 
 	latest, err := s.latestTradeDate(ctx)
@@ -90,6 +91,9 @@ func (s *Store) Overview(ctx context.Context) (domain.Overview, error) {
 			return out, err
 		}
 		if out.Losers, err = s.movers(ctx, losersSQL, latest, 6); err != nil {
+			return out, err
+		}
+		if out.Signals, err = s.topSignals(ctx, 10); err != nil {
 			return out, err
 		}
 	}

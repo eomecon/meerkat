@@ -89,16 +89,17 @@ type SyncSummary struct {
 
 // Overview 是行情看板首页所需的聚合数据。
 type Overview struct {
-	LatestDate string      `json:"latest_date"`
-	StockCount int         `json:"stock_count"`
-	Covered    int         `json:"covered"`
-	Up         int         `json:"up"`
-	Down       int         `json:"down"`
-	Flat       int         `json:"flat"`
-	Volume     int64       `json:"volume"`
-	Sync       SyncSummary `json:"sync"`
-	Gainers    []Mover     `json:"gainers"`
-	Losers     []Mover     `json:"losers"`
+	LatestDate string       `json:"latest_date"`
+	StockCount int          `json:"stock_count"`
+	Covered    int          `json:"covered"`
+	Up         int          `json:"up"`
+	Down       int          `json:"down"`
+	Flat       int          `json:"flat"`
+	Volume     int64        `json:"volume"`
+	Sync       SyncSummary  `json:"sync"`
+	Gainers    []Mover      `json:"gainers"`
+	Losers     []Mover      `json:"losers"`
+	Signals    []SignalRank `json:"signals"`
 }
 
 // StockQuote 是股票列表中的一行，包含最近交易日的快照。
@@ -156,6 +157,36 @@ type Signal struct {
 	ATRPct    float64      `json:"atr_pct"`
 	StopLoss  float64      `json:"stop_loss"`
 	Votes     []SignalVote `json:"votes"`
+}
+
+// SignalSnapshot 是同步任务落库的最新共振信号。
+type SignalSnapshot struct {
+	Code      string  `json:"code"`
+	TradeDate string  `json:"trade_date"`
+	Direction string  `json:"direction"`
+	Score     float64 `json:"score"`
+	Alignment float64 `json:"alignment"`
+	Ready     bool    `json:"ready"`
+	Filtered  bool    `json:"filtered"`
+	Close     float64 `json:"close"`
+	ATR       float64 `json:"atr"`
+	ATRPct    float64 `json:"atr_pct"`
+	StopLoss  float64 `json:"stop_loss"`
+}
+
+// SignalRank 是共振评分榜中的一只股票。
+type SignalRank struct {
+	Rank      int     `json:"rank"`
+	Code      string  `json:"code"`
+	Name      string  `json:"name"`
+	Symbol    string  `json:"symbol"`
+	Industry  string  `json:"industry"`
+	TradeDate string  `json:"trade_date"`
+	Direction string  `json:"direction"`
+	Score     float64 `json:"score"`
+	Alignment float64 `json:"alignment"`
+	Close     float64 `json:"close"`
+	StopLoss  float64 `json:"stop_loss"`
 }
 
 // KlineSeries 是某只股票的日 K 序列及基础信息。

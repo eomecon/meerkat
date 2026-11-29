@@ -36,6 +36,21 @@ DEFINE FIELD IF NOT EXISTS updated_at ON kline TYPE datetime DEFAULT time::now()
 DEFINE INDEX IF NOT EXISTS kline_code_date ON kline FIELDS code, trade_date;
 DEFINE INDEX IF NOT EXISTS kline_trade_date ON kline FIELDS trade_date;
 
+DEFINE TABLE IF NOT EXISTS signal SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS code ON signal TYPE string;
+DEFINE FIELD IF NOT EXISTS trade_date ON signal TYPE string;
+DEFINE FIELD IF NOT EXISTS direction ON signal TYPE string;
+DEFINE FIELD IF NOT EXISTS score ON signal TYPE number;
+DEFINE FIELD IF NOT EXISTS alignment ON signal TYPE number;
+DEFINE FIELD IF NOT EXISTS ready ON signal TYPE bool;
+DEFINE FIELD IF NOT EXISTS filtered ON signal TYPE bool;
+DEFINE FIELD IF NOT EXISTS close ON signal TYPE number;
+DEFINE FIELD IF NOT EXISTS atr ON signal TYPE number;
+DEFINE FIELD IF NOT EXISTS atr_pct ON signal TYPE number;
+DEFINE FIELD IF NOT EXISTS stop_loss ON signal TYPE number;
+DEFINE FIELD IF NOT EXISTS updated_at ON signal TYPE datetime DEFAULT time::now();
+DEFINE INDEX IF NOT EXISTS signal_score ON signal FIELDS score;
+
 DEFINE TABLE IF NOT EXISTS sync_state SCHEMAFULL;
 DEFINE FIELD IF NOT EXISTS code ON sync_state TYPE string;
 DEFINE FIELD IF NOT EXISTS last_date ON sync_state TYPE option<string>;

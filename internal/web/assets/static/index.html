@@ -181,6 +181,38 @@
       </aside>
     </div>
 
+    <section class="card rank-card" aria-label="共振评分榜">
+      <div class="card-head">
+        <div>
+          <h2>共振评分榜</h2>
+          <p class="muted small rank-sub" id="rank-sub">按 flytrap 多指标共振评分从高到低</p>
+        </div>
+        <span class="muted small" id="rank-date">—</span>
+      </div>
+      <div class="table-wrap rank-wrap">
+        <table class="rank-table">
+          <thead>
+            <tr>
+              <th scope="col" class="rank-col">#</th>
+              <th scope="col">代码</th>
+              <th scope="col">名称</th>
+              <th scope="col" class="col-industry">行业</th>
+              <th scope="col" class="num">评分</th>
+              <th scope="col">方向</th>
+              <th scope="col" class="num col-align">一致度</th>
+              <th scope="col" class="num">收盘价</th>
+              <th scope="col" class="num col-stop">止损</th>
+            </tr>
+          </thead>
+          <tbody id="rank-rows">
+            <tr>
+              <td class="table-empty" colspan="9">加载中…</td>
+            </tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
     <section class="card table-card" aria-label="股票列表">
       <div class="card-head table-head">
         <div>

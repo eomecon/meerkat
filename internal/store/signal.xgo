@@ -1,0 +1,235 @@
+package store
+
+import (
+	"context"
+	"fmt"
+	"sort"
+
+	surrealdb "github.com/surrealdb/surrealdb.go"
+
+	"github.com/eomecon/meerkat/internal/domain"
+)
+
+const signalDateSQL = `
+SELECT trade_date FROM kline
+GROUP BY trade_date
+ORDER BY trade_date DESC
+LIMIT $days;
+`
+
+const signalCodeSQL = `SELECT code FROM stock ORDER BY code;`
+
+const signalBarSQL = `
+SELECT code, trade_date, open, high, low, close, volume
+FROM kline
+WHERE code IN $codes AND trade_date >= $start
+ORDER BY code, trade_date;
+`
+
+const upsertSignalSQL = `
+INSERT INTO signal $rows ON DUPLICATE KEY UPDATE
+  trade_date = $input.trade_date,
+  direction = $input.direction,
+  score = $input.score,
+  alignment = $input.alignment,
+  ready = $input.ready,
+  filtered = $input.filtered,
+  close = $input.close,
+  atr = $input.atr,
+  atr_pct = $input.atr_pct,
+  stop_loss = $input.stop_loss,
+  updated_at = time::now();
+`
+
+const signalRankSQL = `
+SELECT code, trade_date, direction, score, alignment, close, stop_loss,
+       (SELECT name, symbol, industry ?? "" AS industry FROM stock WHERE code = $parent.code)[0] AS stock
+FROM signal
+WHERE ready = true AND filtered = false
+ORDER BY score DESC, code ASC
+LIMIT $limit;
+`
+
+const pruneSignalSQL = `DELETE signal WHERE code NOT IN $codes;`
+
+// LoadSignalBars 按最近 N 个全市场交易日载入所有股票的日 K，供共振信号计算使用。
+func (s *Store) LoadSignalBars(ctx context.Context, days int) (map[string][]domain.KlinePoint, error) {
+	out := make(map[string][]domain.KlinePoint)
+	if days < 1 {
+		days = 120
+	}
+
+	type dateRow struct {
+		TradeDate string `json:"trade_date"`
+	}
+	dateRes, err := surrealdb.Query[[]dateRow](ctx, s.db, signalDateSQL,
+		map[string]any{"days": days})
+	if err != nil {
+		return nil, fmt.Errorf("查询信号交易日失败: %w", err)
+	}
+	if len(*dateRes) == 0 || len((*dateRes)[0].Result) == 0 {
+		return out, nil
+	}
+	dates := (*dateRes)[0].Result
+	start := dates[len(dates)-1].TradeDate
+
+	type codeRow struct {
+		Code string `json:"code"`
+	}
+	codeRes, err := surrealdb.Query[[]codeRow](ctx, s.db, signalCodeSQL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("查询股票代码失败: %w", err)
+	}
+	if len(*codeRes) == 0 {
+		return out, nil
+	}
+	codes := make([]string, 0, len((*codeRes)[0].Result))
+	for _, row := range (*codeRes)[0].Result {
+		codes = append(codes, row.Code)
+	}
+	if len(codes) == 0 {
+		return out, nil
+	}
+
+	type barRow struct {
+		Code      string  `json:"code"`
+		TradeDate string  `json:"trade_date"`
+		Open      float64 `json:"open"`
+		High      float64 `json:"high"`
+		Low       float64 `json:"low"`
+		Close     float64 `json:"close"`
+		Volume    int64   `json:"volume"`
+	}
+
+	const chunkSize = 400
+	for from := 0; from < len(codes); from += chunkSize {
+		to := from + chunkSize
+		if to > len(codes) {
+			to = len(codes)
+		}
+		res, err := surrealdb.Query[[]barRow](ctx, s.db, signalBarSQL,
+			map[string]any{"codes": codes[from:to], "start": start})
+		if err != nil {
+			return nil, fmt.Errorf("查询信号 K 线失败: %w", err)
+		}
+		if len(*res) == 0 {
+			continue
+		}
+		for _, row := range (*res)[0].Result {
+			out[row.Code] = append(out[row.Code], domain.KlinePoint{
+				Date:   row.TradeDate,
+				Open:   row.Open,
+				High:   row.High,
+				Low:    row.Low,
+				Close:  row.Close,
+				Volume: row.Volume,
+			})
+		}
+	}
+
+	for code, items := range out {
+		sort.Slice(items, func(i, j int) bool { return items[i].Date < items[j].Date })
+		out[code] = items
+	}
+	return out, nil
+}
+
+// UpsertSignals 批量写入最新共振信号，并清理本次未覆盖的旧记录。
+func (s *Store) UpsertSignals(ctx context.Context, items []domain.SignalSnapshot) error {
+	if len(items) == 0 {
+		return nil
+	}
+
+	const chunkSize = 500
+	for from := 0; from < len(items); from += chunkSize {
+		to := from + chunkSize
+		if to > len(items) {
+			to = len(items)
+		}
+		rows := make([]map[string]any, 0, to-from)
+		for _, item := range items[from:to] {
+			rows = append(rows, map[string]any{
+				"id":         item.Code,
+				"code":       item.Code,
+				"trade_date": item.TradeDate,
+				"direction":  item.Direction,
+				"score":      item.Score,
+				"alignment":  item.Alignment,
+				"ready":      item.Ready,
+				"filtered":   item.Filtered,
+				"close":      item.Close,
+				"atr":        item.ATR,
+				"atr_pct":    item.ATRPct,
+				"stop_loss":  item.StopLoss,
+			})
+		}
+		if _, err := surrealdb.Query[any](ctx, s.db, upsertSignalSQL,
+			map[string]any{"rows": rows}); err != nil {
+			return fmt.Errorf("写入共振信号失败: %w", err)
+		}
+	}
+
+	codes := make([]string, 0, len(items))
+	for _, item := range items {
+		codes = append(codes, item.Code)
+	}
+	if _, err := surrealdb.Query[any](ctx, s.db, pruneSignalSQL,
+		map[string]any{"codes": codes}); err != nil {
+		return fmt.Errorf("清理过期共振信号失败: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) topSignals(ctx context.Context, limit int) ([]domain.SignalRank, error) {
+	if limit < 1 {
+		limit = 10
+	}
+
+	type rankRow struct {
+		Code      string  `json:"code"`
+		TradeDate string  `json:"trade_date"`
+		Direction string  `json:"direction"`
+		Score     float64 `json:"score"`
+		Alignment float64 `json:"alignment"`
+		Close     float64 `json:"close"`
+		StopLoss  float64 `json:"stop_loss"`
+		Stock     *struct {
+			Name     string `json:"name"`
+			Symbol   string `json:"symbol"`
+			Industry string `json:"industry"`
+		} `json:"stock"`
+	}
+
+	res, err := surrealdb.Query[[]rankRow](ctx, s.db, signalRankSQL,
+		map[string]any{"limit": limit})
+	if err != nil {
+		return nil, fmt.Errorf("查询共振评分榜失败: %w", err)
+	}
+
+	out := make([]domain.SignalRank, 0, limit)
+	if len(*res) == 0 {
+		return out, nil
+	}
+	for i, row := range (*res)[0].Result {
+		item := domain.SignalRank{
+			Rank:      i + 1,
+			Code:      row.Code,
+			TradeDate: row.TradeDate,
+			Direction: row.Direction,
+			Score:     row.Score,
+			Alignment: row.Alignment,
+			Close:     row.Close,
+			StopLoss:  row.StopLoss,
+		}
+		if row.Stock != nil {
+			item.Name = row.Stock.Name
+			item.Symbol = row.Stock.Symbol
+			item.Industry = row.Stock.Industry
+		}
+		if item.Name == "" {
+			item.Name = item.Code
+		}
+		out = append(out, item)
+	}
+	return out, nil
+}

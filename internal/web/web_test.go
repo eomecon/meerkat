@@ -105,6 +105,10 @@ func TestOverviewEndpoint(t *testing.T) {
 		},
 		Gainers: []domain.Mover{{Code: "920298", Name: "腾信精密", Symbol: "bj920298", Close: 93.08, Change: 21.48, PctChange: 30, Volume: 40041}},
 		Losers:  []domain.Mover{{Code: "001219", Name: "青岛食品", Symbol: "sz001219", Close: 17.39, Change: -1.93, PctChange: -9.9896, Volume: 12345}},
+		Signals: []domain.SignalRank{{
+			Rank: 1, Code: "920298", Name: "腾信精密", Symbol: "bj920298", Industry: "专用设备",
+			TradeDate: "2026-11-27", Direction: "buy", Score: 58.74, Alignment: 1, Close: 93.08, StopLoss: 73.88,
+		}},
 	}}
 	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/overview")
 
@@ -122,16 +126,17 @@ func TestOverviewEndpoint(t *testing.T) {
 	}
 
 	var body struct {
-		LatestDate string         `json:"latest_date"`
-		StockCount int            `json:"stock_count"`
-		Covered    int            `json:"covered"`
-		Up         int            `json:"up"`
-		Down       int            `json:"down"`
-		Flat       int            `json:"flat"`
-		Volume     int64          `json:"volume"`
-		Sync       syncResponse   `json:"sync"`
-		Gainers    []domain.Mover `json:"gainers"`
-		Losers     []domain.Mover `json:"losers"`
+		LatestDate string              `json:"latest_date"`
+		StockCount int                 `json:"stock_count"`
+		Covered    int                 `json:"covered"`
+		Up         int                 `json:"up"`
+		Down       int                 `json:"down"`
+		Flat       int                 `json:"flat"`
+		Volume     int64               `json:"volume"`
+		Sync       syncResponse        `json:"sync"`
+		Gainers    []domain.Mover      `json:"gainers"`
+		Losers     []domain.Mover      `json:"losers"`
+		Signals    []domain.SignalRank `json:"signals"`
 	}
 	decodeJSON(t, rec, &body)
 
@@ -156,6 +161,12 @@ func TestOverviewEndpoint(t *testing.T) {
 	if len(body.Losers) != 1 || body.Losers[0].Code != "001219" {
 		t.Fatalf("unexpected losers: %+v", body.Losers)
 	}
+	if len(body.Signals) != 1 || body.Signals[0].Code != "920298" || body.Signals[0].Score != 58.74 {
+		t.Fatalf("unexpected signals: %+v", body.Signals)
+	}
+	if body.Signals[0].Rank != 1 || body.Signals[0].Direction != "buy" {
+		t.Fatalf("unexpected signal ranking: %+v", body.Signals[0])
+	}
 }
 
 func TestOverviewNilListsEncodeAsArrays(t *testing.T) {
@@ -165,7 +176,7 @@ func TestOverviewNilListsEncodeAsArrays(t *testing.T) {
 		t.Fatalf("status = %d", rec.Code)
 	}
 	body := rec.Body.String()
-	for _, want := range []string{`"gainers":[]`, `"losers":[]`, `"errors":[]`} {
+	for _, want := range []string{`"gainers":[]`, `"losers":[]`, `"signals":[]`, `"errors":[]`} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("body missing %s: %s", want, body)
 		}

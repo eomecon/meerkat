@@ -77,6 +77,7 @@ export class DashboardPresenter {
       this.state.overview = data;
       this.view.renderOverview(data);
       this.renderMovers();
+      this.view.updateSelectedRow(this.state.selected);
       return true;
     } catch (err) {
       this.view.showOverviewError();

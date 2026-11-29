@@ -972,6 +972,94 @@ summary:focus-visible {
   word-break: break-word;
 }
 
+/* ---------- 共振评分榜 ---------- */
+
+.rank-card {
+  margin-top: 16px;
+  overflow: hidden;
+}
+
+.rank-sub {
+  margin-top: 3px;
+}
+
+.rank-wrap {
+  max-height: none;
+}
+
+.rank-table {
+  min-width: 820px;
+}
+
+.rank-table tbody td {
+  padding-top: 8px;
+  padding-bottom: 8px;
+}
+
+.rank-col {
+  width: 44px;
+  padding-left: 18px;
+  padding-right: 6px;
+}
+
+.rank-no {
+  color: var(--text-3);
+  font-family: var(--mono);
+  font-size: 11px;
+}
+
+.rank-table tbody tr:nth-child(-n + 3) .rank-no {
+  color: var(--accent);
+  font-weight: 650;
+}
+
+.rank-score {
+  font-family: var(--mono);
+  font-weight: 650;
+}
+
+.rank-score.up {
+  color: var(--up);
+}
+
+.rank-score.down {
+  color: var(--down);
+}
+
+.rank-score.flat {
+  color: var(--text-2);
+}
+
+.rank-dir {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.rank-dir.is-buy {
+  background: var(--up-soft);
+  color: var(--up);
+}
+
+.rank-dir.is-sell {
+  background: var(--down-soft);
+  color: var(--down);
+}
+
+.rank-dir.is-neutral {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-3);
+}
+
+.rank-align,
+.rank-stop {
+  color: var(--text-2);
+}
+
 /* ---------- 股票列表 ---------- */
 
 .table-card {
@@ -1441,8 +1529,13 @@ tr.is-selected .code-btn {
     display: none;
   }
 
-  .col-industry {
+  .col-industry,
+  .col-stop {
     display: none;
+  }
+
+  .rank-card {
+    margin-top: 12px;
   }
 
   .chart-foot {
@@ -1498,6 +1591,34 @@ tr.is-selected .code-btn {
 
   .chart-body {
     height: 310px;
+  }
+
+  .col-align {
+    display: none;
+  }
+
+  .rank-table {
+    min-width: 0;
+  }
+
+  .rank-table thead th,
+  .rank-table tbody td {
+    padding-left: 7px;
+    padding-right: 7px;
+  }
+
+  .rank-table .rank-col {
+    width: 30px;
+    padding-left: 12px;
+    padding-right: 2px;
+  }
+
+  .rank-card .card-head {
+    flex-wrap: wrap;
+  }
+
+  #rank-date {
+    white-space: nowrap;
   }
 
   .segmented button {

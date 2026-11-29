@@ -35,6 +35,9 @@ func (m *Market) Overview(ctx context.Context) (domain.Overview, error) {
 	if out.Losers == nil {
 		out.Losers = []domain.Mover{}
 	}
+	if out.Signals == nil {
+		out.Signals = []domain.SignalRank{}
+	}
 	if out.Sync.Errors == nil {
 		out.Sync.Errors = []domain.SyncError{}
 	}

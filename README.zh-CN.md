@@ -16,6 +16,7 @@ A 股日 K 数据同步服务。使用 [XGo](https://github.com/goplus/xgo) 开�
 - **多源容错**：腾讯日 K 接口按沪深/北交所选择最优通道，失败时自动降级到备用域名和新浪行情。
 - **个股分类**：从东财获取行业、地域和概念标签，随股票列表一起刷新；分类拉取失败只记录日志，不影响日 K 同步。
 - **共振信号**：接入 [flytrap](https://github.com/eomecon/flytrap)，用 EMA、MACD、KDJ、BOLL、RSI、OBV、SAR 计算多指标共振评分、方向、一致度和 ATR 止损参考。
+- **共振评分榜**：每次同步后重算全市场最新信号，看板按评分从高到低展示前 10 只。
 - **容错**：HTTP 超时/重试、请求限速、单只股票失败不影响整体，失败状态落库。
 - **自动修复**：同步状态丢失时回退查询 kline 最新日期；缺失区间会在下次同步补齐。
 - **行情看板**：内嵌 Web 页面，展示市场概览、涨跌幅榜、股票搜索与个股日 K 线，无需单独构建前端。
@@ -108,6 +109,7 @@ make build
 - 个股日 K：蜡烛图、成交量、MA5/10/20/60、缩放、1 月 / 3 月 / 6 月 / 1 年切换，以及行业/地域/概念标签。
 - 共振信号：K 线上方展示买入 / 卖出 / 中性、评分、一致度、ATR% 与止损参考，并附各指标投票。
 - 涨跌幅榜：最近交易日涨幅榜与跌幅榜，点击切换个股。
+- 共振评分榜：按 flytrap 共振评分从高到低展示前 10 只，附方向、一致度、收盘价与止损参考，点击切换个股。
 - 股票列表：按代码、名称或行业搜索，分页浏览，附带行业与最近交易日快照。
 - 同步状态：成功 / 空数据 / 失败数量、最近同步时间与失败明细。
 
@@ -116,7 +118,7 @@ make build
 | 方法 | 路径 | 说明 |
 | --- | --- | --- |
 | GET | `/api/health` | 健康检查 |
-| GET | `/api/overview` | 市场概览、涨跌幅榜与同步状态 |
+| GET | `/api/overview` | 市场概览、涨跌幅榜、共振评分榜与同步状态 |
 | GET | `/api/stocks?q=&page=1&page_size=50` | 股票分页列表及行业/地域、最近行情快照 |
 | GET | `/api/kline?code=600000&days=120` | 个股日 K 序列、行业/地域/概念分类及最新共振信号 |
 
@@ -132,7 +134,8 @@ make build
 - 输出：`direction`（`buy` / `sell` / `neutral`）、`score`（-100..100）、`alignment`（0..1）、`atr_pct`、`stop_loss`，以及各指标的 `votes`。
 - 默认参数：EMA 12/26、MACD 12/26/9、KDJ 9/3/3、BOLL 20/2、ATR 14、RSI 14、OBV 30、SAR 0.02/0.2；买入阈值 40、卖出阈值 -40、最小一致度 0.5。
 - 信号固定使用最近最多 120 根 K 线，与图表周期无关；前 33 根为指标预热期，第 34 根开始 `ready=true`。
-- 信号在查询时计算，不写入数据库，也不影响同步任务。
+- 个股图表信号在查询时计算；每次全市场同步结束后，服务还会基于已入库 K 线重算全市场最新信号并写入 `signal` 表，由 `/api/overview` 返回评分前 10。使用 `--codes` / `--limit` 的定向调试同步不会触发这次刷新。
+- 只有已完成预热且未被波动阈值过滤的信号参与评分榜；刷新失败时保留上一次快照，不影响日 K 同步结果。
 
 ## 命令行
 
@@ -207,6 +210,24 @@ meerkat version
 
 记录 ID 为 `kline:⟨代码_日期⟩`，并建立 `(code, trade_date)` 与 `trade_date` 索引。
 
+### `signal`：最新共振信号
+
+| 字段 | 类型 | 说明 |
+| --- | --- | --- |
+| `code` | string | 股票代码 |
+| `trade_date` | string | 信号使用的最近交易日 |
+| `direction` | string | `buy` / `sell` / `neutral` |
+| `score` | number | 共振评分，-100..100 |
+| `alignment` | number | 指标一致度，0..1 |
+| `ready` | bool | 是否已完成预热 |
+| `filtered` | bool | 是否被波动阈值过滤 |
+| `close` | number | 信号 K 线收盘价 |
+| `atr` / `atr_pct` | number | ATR 及 ATR 占收盘价百分比 |
+| `stop_loss` | number | 基于 ATR 的止损参考 |
+| `updated_at` | datetime | 最近刷新时间 |
+
+记录 ID 为 `signal:⟨代码⟩`，每只股票保留一行，并建立 `score` 索引。评分榜只读取 `ready = true` 且 `filtered = false` 的记录，按 `score` 降序排列。
+
 ### `sync_state`：同步状态
 
 | 字段 | 类型 | 说明 |
@@ -235,6 +256,13 @@ WHERE trade_date = '2026-11-27'
 ORDER BY pct_change DESC
 LIMIT 20;
 
+-- 共振评分前 10
+SELECT code, trade_date, direction, score, alignment, close, stop_loss
+FROM signal
+WHERE ready = true AND filtered = false
+ORDER BY score DESC
+LIMIT 10;
+
 -- 查看同步失败的股票
 SELECT code, last_date, error, last_run
 FROM sync_state
@@ -256,7 +284,7 @@ ORDER BY stocks DESC;
 - 当天 15:30 之前运行不会写入当日尚未定型的 K 线。
 - 新股、停牌股票返回不足 120 根时，按实际可用数量写入。
 - 行业、地域和概念标签来自东财公开行情列表，每次同步随股票列表一起刷新。分类拉取失败只记录日志并保留已有值，不影响本次同步。
-- 共振信号基于最近最多 120 根 K 线在查询时计算，K 线不足 34 根时处于预热期。技术指标均为滞后指标，信号仅供研究参考。
+- 个股共振信号基于最近最多 120 根 K 线在查询时计算，K 线不足 34 根时处于预热期。全市场评分榜是每次全市场同步后生成的快照，对应最近一个已入库交易日。技术指标均为滞后指标，信号仅供研究参考。
 - 全量同步会刷新股票列表并覆盖窗口内已有数据；增量同步会重写最近一根 K 线以修正数据。
 - 公开接口可能限流或调整，可通过 `SYNC_RATE_LIMIT`、`SYNC_CONCURRENCY` 调整抓取速度。
 

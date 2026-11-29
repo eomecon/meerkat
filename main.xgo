@@ -151,6 +151,7 @@ func newSyncCmd() *cobra.Command {
 				"failed", summary.Failed,
 				"bars", summary.Bars,
 				"classified", summary.Classified,
+				"signals", summary.Signals,
 				"duration", summary.Duration.Round(time.Millisecond))
 			return err
 		},
@@ -304,6 +305,7 @@ func newServeCmd() *cobra.Command {
 					"trigger", trigger,
 					"total", summary.Total, "ok", summary.Synced, "empty", summary.Empty,
 					"bars", summary.Bars, "classified", summary.Classified,
+					"signals", summary.Signals,
 					"duration", summary.Duration.Round(time.Millisecond))
 			}
 
