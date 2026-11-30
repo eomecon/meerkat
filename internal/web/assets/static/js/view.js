@@ -10,6 +10,25 @@ const DOWN_COLOR = '#0ecb81';
 const FLAT_COLOR = '#8b98ab';
 export const SIGNAL_LABELS = { buy: '买入', sell: '卖出', neutral: '中性' };
 
+const KIND_ORDER = [
+  ['absorb', '低吸筑底'],
+  ['range_cost', '箱体降成本'],
+  ['breakout', '放量突破'],
+  ['weak_rebound', '无量反抽'],
+  ['distribution', '放量滞涨'],
+  ['limit_board', '一字/连板'],
+  ['abandoned', '地量遗弃'],
+  ['unknown', '未分类'],
+];
+const KIND_LABEL = new Map(KIND_ORDER);
+
+const LIST_HINTS = {
+  stocks: '全部 A 股 · 按代码排序',
+  movers: '最新交易日涨跌幅前列 · 点击查看 K 线',
+  ranking: '按多指标共振分数排序 · 指标展示',
+  screen: 'MA5/MA20 拐点分类 · 全量保留',
+};
+
 const intFormatter = new Intl.NumberFormat('zh-CN');
 
 function fmtInt(value) {
@@ -75,6 +94,31 @@ export function escapeHtml(value) {
     '"': '&quot;',
     "'": '&#39;',
   }[ch]));
+}
+
+function fmtFixed(value, digits = 2) {
+  const num = Number(value);
+  return Number.isFinite(num) ? num.toFixed(digits) : '—';
+}
+
+function fmtPos(value) {
+  const num = Number(value);
+  return Number.isFinite(num) ? (num * 100).toFixed(0) + '%' : '—';
+}
+
+function fmtSlope(value) {
+  const num = Number(value);
+  if (!Number.isFinite(num)) return '<span class="flat">—</span>';
+  return '<span class="' + dirClass(num) + '">' + fmtSigned(num) + '</span>';
+}
+
+function kindLabel(kind) {
+  return KIND_LABEL.get(kind) || kind || '未分类';
+}
+
+function kindTag(kind) {
+  const key = KIND_LABEL.has(kind) ? kind : 'unknown';
+  return '<span class="kind-tag kind-' + key + '">' + escapeHtml(kindLabel(kind)) + '</span>';
 }
 
 function el(tag, className, text) {
@@ -323,12 +367,27 @@ export class DashboardView {
       bFlat: $('b-flat'),
       bDown: $('b-down'),
 
-      moversTabs: $('movers-tabs'),
-      moversList: $('movers-list'),
+      gainersList: $('gainers-list'),
+      losersList: $('losers-list'),
+      moversDate: $('movers-date'),
+
+      listTabs: $('list-tabs'),
+      listHint: $('list-hint'),
+      panelStocks: $('panel-stocks'),
+      panelMovers: $('panel-movers'),
+      panelRanking: $('panel-ranking'),
+      panelScreen: $('panel-screen'),
 
       rankRows: $('rank-rows'),
       rankSub: $('rank-sub'),
       rankDate: $('rank-date'),
+
+      screenDate: $('screen-date'),
+      screenFilterHint: $('screen-filter-hint'),
+      turnedToggle: $('turned-toggle'),
+      kindTabs: $('kind-tabs'),
+      screenRows: $('screen-rows'),
+      screenInfo: $('screen-info'),
 
       syncChip: $('sync-chip'),
       syncOk: $('sync-ok'),
@@ -375,15 +434,23 @@ export class DashboardView {
       this.emit('filterMain', d.filterToggle.checked);
     });
 
-    d.moversTabs.addEventListener('click', (event) => {
-      const btn = event.target.closest('button[data-tab]');
-      if (!btn) return;
-      for (const tab of d.moversTabs.querySelectorAll('button[data-tab]')) {
-        const active = tab === btn;
-        tab.classList.toggle('active', active);
-        tab.setAttribute('aria-selected', String(active));
-      }
-      this.emit('moversTab', btn.dataset.tab);
+    d.listTabs.addEventListener('click', (event) => {
+      const btn = event.target.closest('button[data-list]');
+      if (btn) this.emit('listTab', btn.dataset.list);
+    });
+
+    d.kindTabs.addEventListener('click', (event) => {
+      const btn = event.target.closest('button[data-kind]');
+      if (btn) this.emit('screenKind', btn.dataset.kind || '');
+    });
+
+    d.turnedToggle.addEventListener('click', () => {
+      this.emit('screenTurned', d.turnedToggle.getAttribute('aria-pressed') !== 'true');
+    });
+
+    d.screenRows.addEventListener('click', (event) => {
+      const row = event.target.closest('tr[data-code]');
+      if (row) this.emit('selectStock', row.dataset.code, row.dataset.name);
     });
 
     d.searchInput.addEventListener('input', () => {
@@ -522,15 +589,23 @@ export class DashboardView {
     }
   }
 
-  renderMovers(list, hasOverview) {
+  renderMovers(overview) {
     const d = this.dom;
-    d.moversList.replaceChildren();
-    if (!list.length) {
-      d.moversList.append(el('li', 'mover-empty', hasOverview ? '暂无榜单数据' : '加载中…'));
+    const ready = Boolean(overview);
+    d.moversDate.textContent = overview && overview.latest_date ? '数据截至 ' + overview.latest_date : '';
+    this.renderMoverList(d.gainersList, overview ? overview.gainers : [], ready);
+    this.renderMoverList(d.losersList, overview ? overview.losers : [], ready);
+  }
+
+  renderMoverList(target, list, ready) {
+    const items = Array.isArray(list) ? list : [];
+    target.replaceChildren();
+    if (!items.length) {
+      target.append(el('li', 'mover-empty', ready ? '暂无榜单数据' : '加载中…'));
       return;
     }
 
-    list.forEach((item, index) => {
+    items.forEach((item, index) => {
       const li = document.createElement('li');
       const btn = document.createElement('button');
       btn.type = 'button';
@@ -552,7 +627,7 @@ export class DashboardView {
         el('span', 'mover-pct ' + dirClass(pct), fmtPct(pct)),
       );
       li.append(btn);
-      d.moversList.append(li);
+      target.append(li);
     });
   }
 
@@ -628,6 +703,173 @@ export class DashboardView {
 
       d.rankRows.append(tr);
     }
+  }
+
+  setListTab(tab) {
+    const d = this.dom;
+    const key = LIST_HINTS[tab] ? tab : 'stocks';
+    for (const btn of d.listTabs.querySelectorAll('button[data-list]')) {
+      const active = btn.dataset.list === key;
+      btn.classList.toggle('active', active);
+      btn.setAttribute('aria-selected', String(active));
+    }
+    d.panelStocks.hidden = key !== 'stocks';
+    d.panelMovers.hidden = key !== 'movers';
+    d.panelRanking.hidden = key !== 'ranking';
+    d.panelScreen.hidden = key !== 'screen';
+    d.listHint.textContent = LIST_HINTS[key];
+  }
+
+  renderScreenTabs(kind, buckets) {
+    const d = this.dom;
+    const counts = new Map();
+    let total = 0;
+    for (const bucket of Array.isArray(buckets) ? buckets : []) {
+      const count = Number(bucket.total) || 0;
+      counts.set(bucket.kind, count);
+      total += count;
+    }
+
+    const make = (value, label, count) => {
+      const active = value === kind;
+      const btn = el('button', 'tab' + (active ? ' active' : ''));
+      btn.type = 'button';
+      btn.setAttribute('role', 'tab');
+      btn.setAttribute('aria-selected', String(active));
+      btn.dataset.kind = value;
+      btn.append(document.createTextNode(label), el('span', 'tab-count', String(count)));
+      return btn;
+    };
+
+    d.kindTabs.replaceChildren(make('', '全部', total));
+    for (const [value, label] of KIND_ORDER) {
+      d.kindTabs.append(make(value, label, counts.get(value) || 0));
+    }
+  }
+
+  renderScreenToggle(turned) {
+    const btn = this.dom.turnedToggle;
+    const on = Boolean(turned);
+    btn.classList.toggle('is-on', on);
+    btn.setAttribute('aria-pressed', String(on));
+  }
+
+  renderScreenLoading() {
+    const d = this.dom;
+    d.screenRows.replaceChildren();
+    const tr = document.createElement('tr');
+    const td = el('td', 'table-empty', '正在加载拐点分类…');
+    td.colSpan = 16;
+    tr.append(td);
+    d.screenRows.append(tr);
+    d.screenInfo.textContent = '正在加载…';
+  }
+
+  renderScreenError(message) {
+    const d = this.dom;
+    d.screenRows.replaceChildren();
+    const tr = document.createElement('tr');
+    const td = el('td', 'table-empty');
+    td.colSpan = 16;
+    td.append(document.createTextNode('加载失败：' + message + ' '));
+    const retry = el('button', 'btn btn-small', '重试');
+    retry.type = 'button';
+    retry.addEventListener('click', () => this.emit('retryScreen'));
+    td.append(retry);
+    tr.append(td);
+    d.screenRows.append(tr);
+    d.screenInfo.textContent = '加载失败';
+  }
+
+  renderScreen(data, { kind = '', turned = false } = {}) {
+    const d = this.dom;
+    const rows = Array.isArray(data.items) ? data.items : [];
+    const buckets = Array.isArray(data.buckets) ? data.buckets : [];
+
+    this.renderScreenTabs(kind, buckets);
+    this.renderScreenToggle(turned);
+    d.screenDate.textContent = data.trade_date ? '分类日 ' + data.trade_date : '无数据';
+    d.screenFilterHint.textContent = kind ? '筛选：' + kindLabel(kind) : '全部类别';
+
+    const total = kind
+      ? (buckets.find((bucket) => bucket.kind === kind) || {}).total || 0
+      : Number(data.total) || 0;
+    let info = '共 ' + total + ' 只 · 显示 ' + rows.length + ' 条 · 分类日 ' + (data.trade_date || '—');
+    if (rows.length < total) info += ' · 单次最多返回 300 条';
+    d.screenInfo.textContent = info;
+
+    d.screenRows.replaceChildren();
+    if (!rows.length) {
+      const tr = document.createElement('tr');
+      const td = el('td', 'table-empty', turned ? '当前没有已拐头的股票' : '暂无分类数据，请先运行数据同步');
+      td.colSpan = 16;
+      tr.append(td);
+      d.screenRows.append(tr);
+      return;
+    }
+
+    rows.forEach((item, index) => d.screenRows.append(this.buildScreenRow(item, index)));
+  }
+
+  buildScreenRow(item, index) {
+    const tr = document.createElement('tr');
+    tr.dataset.code = item.code;
+    tr.dataset.name = item.name || '';
+    tr.addEventListener('click', () => this.emit('selectStock', item.code, item.name));
+
+    tr.append(el('td', 'rank-no', index + 1));
+
+    const codeTd = document.createElement('td');
+    const codeBtn = el('button', 'code-btn', item.code);
+    codeBtn.type = 'button';
+    codeBtn.setAttribute('aria-label', '查看 ' + (item.name || item.code) + ' 的 K 线');
+    codeBtn.addEventListener('click', (event) => {
+      event.stopPropagation();
+      this.emit('selectStock', item.code, item.name);
+    });
+    codeTd.append(codeBtn);
+    tr.append(codeTd);
+
+    const nameTd = document.createElement('td');
+    nameTd.append(el('span', 'stock-name', item.name || item.code));
+    tr.append(nameTd);
+
+    tr.append(el('td', 'industry-cell', item.industry || '—'));
+
+    const kindTd = document.createElement('td');
+    const key = KIND_LABEL.has(item.kind) ? item.kind : 'unknown';
+    kindTd.append(el('span', 'kind-tag kind-' + key, kindLabel(item.kind)));
+    tr.append(kindTd);
+
+    const chip = (on, label) => el('span', 'pass-chip ' + (on ? 'is-on' : 'is-off'), on ? label : '—');
+    const passTd = document.createElement('td');
+    passTd.append(chip(Boolean(item.pass), '入选'));
+    tr.append(passTd);
+
+    const turnedTd = document.createElement('td');
+    turnedTd.append(chip(Boolean(item.turned_up), '已拐头'));
+    tr.append(turnedTd);
+
+    const obvTd = document.createElement('td');
+    obvTd.append(chip(Boolean(item.obv_div), '背离'));
+    tr.append(obvTd);
+
+    tr.append(el('td', 'num price', fmtFixed(item.close)));
+    tr.append(el('td', 'num', fmtPos(item.pos)));
+    tr.append(el('td', 'num', fmtFixed(item.vol_ratio)));
+    tr.append(el('td', 'num', fmtFixed(item.obv_eff)));
+    tr.append(el('td', 'num', fmtFixed(item.amp_expand)));
+
+    const ma5Td = el('td', 'num');
+    ma5Td.innerHTML = fmtSlope(item.ma5_slope);
+    tr.append(ma5Td);
+
+    const ma20Td = el('td', 'num');
+    ma20Td.innerHTML = fmtSlope(item.ma20_slope);
+    tr.append(ma20Td);
+
+    tr.append(el('td', 'num', fmtFixed(item.atr_pct)));
+    return tr;
   }
 
   renderTableLoading({ query, page, pages, filtered }) {
@@ -784,7 +1026,7 @@ export class DashboardView {
   }
 
   updateSelectedRow(selected) {
-    for (const rows of [this.dom.stockRows, this.dom.rankRows]) {
+    for (const rows of [this.dom.stockRows, this.dom.rankRows, this.dom.screenRows]) {
       for (const tr of rows.querySelectorAll('tr[data-code]')) {
         const active = tr.dataset.code === selected;
         tr.classList.toggle('is-selected', active);

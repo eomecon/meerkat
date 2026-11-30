@@ -3,6 +3,9 @@ import { DashboardView } from './view.js';
 import { klineModal } from './kline-modal.js';
 
 const FILTER_STORAGE_KEY = 'meerkat.filterMain';
+const LIST_TAB_STORAGE_KEY = 'meerkat.listTab';
+const LIST_TABS = ['stocks', 'movers', 'ranking', 'screen'];
+const SCREEN_LIMIT = 300;
 
 function loadFilterMain() {
   try {
@@ -20,6 +23,23 @@ function saveFilterMain(enabled) {
   }
 }
 
+function loadListTab() {
+  try {
+    const tab = localStorage.getItem(LIST_TAB_STORAGE_KEY);
+    return LIST_TABS.includes(tab) ? tab : 'stocks';
+  } catch (_) {
+    return 'stocks';
+  }
+}
+
+function saveListTab(tab) {
+  try {
+    localStorage.setItem(LIST_TAB_STORAGE_KEY, tab);
+  } catch (_) {
+    /* localStorage 不可用时只保留当前会话状态 */
+  }
+}
+
 export class DashboardPresenter {
   constructor(model = new MarketModel()) {
     this.model = model;
@@ -32,17 +52,24 @@ export class DashboardPresenter {
       query: '',
       items: [],
       selected: null,
-      moversTab: 'gainers',
       filterMain: loadFilterMain(),
+      listTab: loadListTab(),
+      screenKind: '',
+      screenTurned: false,
+      screenLoaded: false,
       stocksSeq: 0,
       overviewSeq: 0,
+      screenSeq: 0,
       refreshing: false,
     };
     this.searchTimer = 0;
     this.view = new DashboardView({
       refresh: () => this.refreshAll(),
-      moversTab: (tab) => this.setMoversTab(tab),
       filterMain: (enabled) => this.setFilterMain(enabled),
+      listTab: (tab) => this.setListTab(tab),
+      screenKind: (kind) => this.setScreenKind(kind),
+      screenTurned: (turned) => this.setScreenTurned(turned),
+      retryScreen: () => this.loadScreen(),
       searchInput: (value) => this.onSearchInput(value),
       searchSubmit: (value) => this.onSearchSubmit(value),
       searchClear: () => this.onSearchClear(),
@@ -55,6 +82,7 @@ export class DashboardPresenter {
 
   init() {
     this.view.setFilterMain(this.state.filterMain);
+    this.view.setListTab(this.state.listTab);
     this.bindGlobalEvents();
 
     const match = location.hash.match(/^#(\d{6})$/);
@@ -62,6 +90,7 @@ export class DashboardPresenter {
 
     this.loadOverview();
     this.loadStocks();
+    if (this.state.listTab === 'screen') this.loadScreen();
   }
 
   bindGlobalEvents() {
@@ -109,16 +138,7 @@ export class DashboardPresenter {
   }
 
   renderMovers() {
-    const { overview, moversTab } = this.state;
-    const list = overview ? (moversTab === 'gainers' ? overview.gainers : overview.losers) || [] : [];
-    this.view.renderMovers(list, Boolean(overview));
-  }
-
-  setMoversTab(tab) {
-    if (tab !== 'gainers' && tab !== 'losers') return;
-    if (tab === this.state.moversTab) return;
-    this.state.moversTab = tab;
-    this.renderMovers();
+    this.view.renderMovers(this.state.overview);
   }
 
   setFilterMain(enabled) {
@@ -129,6 +149,59 @@ export class DashboardPresenter {
     this.state.page = 1;
     this.loadOverview();
     this.loadStocks();
+    if (this.state.screenLoaded || this.state.listTab === 'screen') {
+      this.loadScreen({ silent: true });
+    }
+  }
+
+  setListTab(tab) {
+    if (!LIST_TABS.includes(tab) || tab === this.state.listTab) return;
+    this.state.listTab = tab;
+    saveListTab(tab);
+    this.view.setListTab(tab);
+    if (tab === 'screen' && !this.state.screenLoaded) this.loadScreen();
+  }
+
+  setScreenKind(kind) {
+    const value = String(kind || '');
+    if (value === this.state.screenKind) return;
+    this.state.screenKind = value;
+    this.loadScreen();
+  }
+
+  setScreenTurned(turned) {
+    const value = Boolean(turned);
+    if (value === this.state.screenTurned) return;
+    this.state.screenTurned = value;
+    this.loadScreen();
+  }
+
+  async loadScreen(options) {
+    const silent = Boolean(options && options.silent);
+    if (!silent) this.view.renderScreenLoading();
+
+    const seq = ++this.state.screenSeq;
+    try {
+      const data = await this.model.screen({
+        kind: this.state.screenKind,
+        turned: this.state.screenTurned,
+        limit: SCREEN_LIMIT,
+        mainOnly: this.state.filterMain,
+      });
+      if (seq !== this.state.screenSeq) return false;
+      this.state.screenLoaded = true;
+      this.view.renderScreen(data, {
+        kind: this.state.screenKind,
+        turned: this.state.screenTurned,
+      });
+      this.view.updateSelectedRow(this.state.selected);
+      return true;
+    } catch (err) {
+      if (seq !== this.state.screenSeq) return false;
+      this.view.renderScreenError(err.message);
+      if (!silent) this.view.showToast('拐点分类加载失败：' + err.message, true);
+      return false;
+    }
   }
 
   onSearchInput(value) {
@@ -231,7 +304,11 @@ export class DashboardPresenter {
     this.view.setRefreshBusy(true);
 
     try {
-      const results = await Promise.all([this.loadOverview(), this.loadStocks()]);
+      const tasks = [this.loadOverview(), this.loadStocks()];
+      if (this.state.screenLoaded || this.state.listTab === 'screen') {
+        tasks.push(this.loadScreen({ silent: true }));
+      }
+      const results = await Promise.all(tasks);
       klineModal.reloadIfOpen();
       if (results.every(Boolean)) this.view.showToast('数据已刷新');
     } finally {

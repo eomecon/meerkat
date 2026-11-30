@@ -219,7 +219,7 @@ type ScreenSnapshot struct {
 	RankScore  float64 `json:"rank_score"`
 }
 
-// ScreenRank 是独立页面上的一条拐点分类结果。
+// ScreenRank 是拐点分类列表中的一条结果。
 type ScreenRank struct {
 	Rank      int     `json:"rank"`
 	Code      string  `json:"code"`
@@ -248,7 +248,7 @@ type ScreenBucket struct {
 	Passed int    `json:"passed"`
 }
 
-// ScreenPage 是独立拐点分类页面所需的数据。
+// ScreenPage 是拐点分类列表所需的数据。
 type ScreenPage struct {
 	TradeDate string         `json:"trade_date"`
 	Total     int            `json:"total"`

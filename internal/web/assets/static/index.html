@@ -44,7 +44,6 @@
           <span class="dot" aria-hidden="true"></span>
           <span id="sync-pill-text">同步状态</span>
         </span>
-        <a class="btn btn-ghost" href="/screen.html" title="查看 MA5/MA20 拐点分类">拐点分类</a>
         <button class="btn btn-ghost" id="refresh-btn" type="button" title="刷新全部数据">
           <svg class="refresh-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
@@ -67,157 +66,234 @@
       <button class="btn btn-small hidden" id="banner-retry" type="button">重试</button>
     </div>
 
-    <section class="kpis" aria-label="市场概览">
-      <article class="card kpi">
-        <p class="kpi-label">最新交易日</p>
-        <p class="kpi-value" id="kpi-date">—</p>
-        <p class="kpi-sub" id="kpi-coverage">正在加载…</p>
-      </article>
+    <aside class="status-col" aria-label="市场状态">
+      <section class="kpis" aria-label="市场概览">
+        <article class="card kpi">
+          <p class="kpi-label">最新交易日</p>
+          <p class="kpi-value" id="kpi-date">—</p>
+          <p class="kpi-sub" id="kpi-coverage">正在加载…</p>
+        </article>
 
-      <article class="card kpi">
-        <p class="kpi-label">涨跌家数</p>
-        <p class="kpi-value kpi-breadth-value">
-          <span class="up" id="kpi-up">—</span>
-          <span class="sep">/</span>
-          <span class="down" id="kpi-down">—</span>
-        </p>
-        <div class="breadth" id="breadth-bar" role="img" aria-label="涨跌分布">
-          <span class="b-up" id="b-up"></span>
-          <span class="b-flat" id="b-flat"></span>
-          <span class="b-down" id="b-down"></span>
+        <article class="card kpi">
+          <p class="kpi-label">涨跌家数</p>
+          <p class="kpi-value kpi-breadth-value">
+            <span class="up" id="kpi-up">—</span>
+            <span class="sep">/</span>
+            <span class="down" id="kpi-down">—</span>
+          </p>
+          <div class="breadth" id="breadth-bar" role="img" aria-label="涨跌分布">
+            <span class="b-up" id="b-up"></span>
+            <span class="b-flat" id="b-flat"></span>
+            <span class="b-down" id="b-down"></span>
+          </div>
+          <p class="kpi-sub" id="kpi-flat">平盘 —</p>
+        </article>
+
+        <article class="card kpi">
+          <p class="kpi-label">股票总数</p>
+          <p class="kpi-value" id="kpi-stocks">—</p>
+          <p class="kpi-sub" id="kpi-covered">已同步 —</p>
+        </article>
+
+        <article class="card kpi">
+          <p class="kpi-label">总成交量</p>
+          <p class="kpi-value" id="kpi-volume">—</p>
+          <p class="kpi-sub">最近交易日 · 单位：手</p>
+        </article>
+      </section>
+
+      <section class="card sync-card" aria-label="同步状态">
+        <div class="card-head">
+          <h2>同步状态</h2>
+          <span class="status-chip" id="sync-chip">—</span>
         </div>
-        <p class="kpi-sub" id="kpi-flat">平盘 —</p>
-      </article>
+        <dl class="sync-grid">
+          <div><dt>成功</dt><dd id="sync-ok">—</dd></div>
+          <div><dt>空数据</dt><dd id="sync-empty">—</dd></div>
+          <div><dt>失败</dt><dd id="sync-error">—</dd></div>
+          <div><dt>最近同步</dt><dd id="sync-last-run">—</dd></div>
+        </dl>
+        <details class="sync-details hidden" id="sync-details">
+          <summary id="sync-summary">失败明细</summary>
+          <ul id="sync-errors"></ul>
+        </details>
+      </section>
+    </aside>
 
-      <article class="card kpi">
-        <p class="kpi-label">股票总数</p>
-        <p class="kpi-value" id="kpi-stocks">—</p>
-        <p class="kpi-sub" id="kpi-covered">已同步 —</p>
-      </article>
+    <section class="list-section" aria-label="数据列表">
+      <div class="list-bar">
+        <div class="list-bar-left">
+          <span class="muted small list-hint" id="list-hint">全部 A 股 · 按代码排序</span>
+          <label class="switch" title="全局隐藏创业板、科创板、北交所与 ST/*ST 股票">
+            <input id="filter-toggle" type="checkbox" role="switch" aria-label="全局过滤创业板、科创板、北交所与 ST 股票">
+            <span class="switch-track" aria-hidden="true"></span>
+            <span class="switch-text">过滤 300/301/688/920/ST</span>
+          </label>
+        </div>
+        <div class="tabs list-tabs" id="list-tabs" role="tablist" aria-label="数据列表切换">
+          <button class="tab active" type="button" role="tab" aria-selected="true" data-list="stocks">股票行情</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-list="movers">涨跌幅榜</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-list="ranking">指标共振</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-list="screen">拐点分类</button>
+        </div>
+      </div>
 
-      <article class="card kpi">
-        <p class="kpi-label">总成交量</p>
-        <p class="kpi-value" id="kpi-volume">—</p>
-        <p class="kpi-sub">最近交易日 · 单位：手</p>
-      </article>
-    </section>
-
-    <div class="layout">
-      <aside class="side">
-        <section class="card movers-card" aria-label="涨跌幅榜">
-          <div class="card-head">
-            <h2>涨跌幅榜</h2>
-            <div class="tabs" id="movers-tabs" role="tablist" aria-label="榜单类型">
-              <button class="tab active" type="button" role="tab" aria-selected="true" data-tab="gainers">涨幅榜</button>
-              <button class="tab" type="button" role="tab" aria-selected="false" data-tab="losers">跌幅榜</button>
+      <section class="card table-card list-panel" id="panel-stocks" role="tabpanel" aria-label="股票行情">
+        <div class="card-head table-head">
+          <div>
+            <h2>股票行情</h2>
+            <p class="muted small" id="table-sub">按代码排序</p>
+          </div>
+          <div class="table-tools">
+            <div class="search">
+              <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <circle cx="11" cy="11" r="7"></circle>
+                <path d="m20 20-3.5-3.5"></path>
+              </svg>
+              <input id="search-input" type="search" placeholder="搜索代码、名称或行业" autocomplete="off" spellcheck="false" maxlength="40" aria-label="搜索股票代码、名称或行业">
+              <button class="search-clear hidden" id="search-clear" type="button" aria-label="清除搜索">×</button>
             </div>
           </div>
-          <ol class="movers" id="movers-list"></ol>
-        </section>
+        </div>
 
-        <section class="card sync-card" aria-label="同步状态">
-          <div class="card-head">
-            <h2>同步状态</h2>
-            <span class="status-chip" id="sync-chip">—</span>
+        <div class="table-wrap" id="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th scope="col">代码</th>
+                <th scope="col">名称</th>
+                <th scope="col" class="col-industry">行业</th>
+                <th scope="col" class="num">收盘价</th>
+                <th scope="col" class="num">涨跌额</th>
+                <th scope="col" class="num">涨跌幅</th>
+                <th scope="col" class="num">成交量（手）</th>
+                <th scope="col" class="num">交易日</th>
+              </tr>
+            </thead>
+            <tbody id="stock-rows"></tbody>
+          </table>
+        </div>
+
+        <div class="table-foot">
+          <span class="muted small" id="table-info">正在加载…</span>
+          <div class="pager">
+            <button class="btn btn-small" id="prev-page" type="button" disabled>上一页</button>
+            <span class="page-num" id="page-info">1 / 1</span>
+            <button class="btn btn-small" id="next-page" type="button" disabled>下一页</button>
           </div>
-          <dl class="sync-grid">
-            <div><dt>成功</dt><dd id="sync-ok">—</dd></div>
-            <div><dt>空数据</dt><dd id="sync-empty">—</dd></div>
-            <div><dt>失败</dt><dd id="sync-error">—</dd></div>
-            <div><dt>最近同步</dt><dd id="sync-last-run">—</dd></div>
-          </dl>
-          <details class="sync-details hidden" id="sync-details">
-            <summary id="sync-summary">失败明细</summary>
-            <ul id="sync-errors"></ul>
-          </details>
-        </section>
-      </aside>
-    </div>
-
-    <div class="filter-bar">
-      <label class="switch" title="隐藏创业板、科创板、北交所与 ST/*ST 股票">
-        <input id="filter-toggle" type="checkbox" role="switch" aria-label="过滤创业板、科创板、北交所与 ST 股票">
-        <span class="switch-track" aria-hidden="true"></span>
-        <span class="switch-text">过滤 300/301/688/920/ST</span>
-      </label>
-      <span class="muted small filter-hint">隐藏创业板、科创板、北交所与 ST/*ST 股票</span>
-    </div>
-
-    <section class="card rank-card" aria-label="指标共振榜">
-      <div class="card-head">
-        <div>
-          <h2>指标共振榜</h2>
-          <p class="muted small rank-sub" id="rank-sub">按多指标共振分数排序，仅为指标展示</p>
-          <p class="muted small">仅指标展示，不构成择时依据</p>
         </div>
-        <span class="muted small" id="rank-date">—</span>
-      </div>
-      <div class="table-wrap rank-wrap">
-        <table class="rank-table">
-          <thead>
-            <tr>
-              <th scope="col" class="rank-col">#</th>
-              <th scope="col">代码</th>
-              <th scope="col">名称</th>
-              <th scope="col" class="col-industry">行业</th>
-              <th scope="col" class="num">评分</th>
-              <th scope="col">方向</th>
-              <th scope="col" class="num col-align">一致度</th>
-              <th scope="col" class="num">收盘价</th>
-              <th scope="col" class="num col-stop">止损</th>
-            </tr>
-          </thead>
-          <tbody id="rank-rows">
-            <tr>
-              <td class="table-empty" colspan="9">加载中…</td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </section>
+      </section>
 
-    <section class="card table-card" aria-label="股票列表">
-      <div class="card-head table-head">
-        <div>
-          <h2>股票行情</h2>
-          <p class="muted small" id="table-sub">按代码排序</p>
+      <section class="card movers-card list-panel" id="panel-movers" role="tabpanel" aria-label="涨跌幅榜" hidden>
+        <div class="card-head">
+          <div>
+            <h2>涨跌幅榜</h2>
+            <p class="muted small">最新交易日涨幅与跌幅前列个股 · 点击查看 K 线</p>
+          </div>
+          <span class="muted small" id="movers-date">—</span>
         </div>
-        <div class="search">
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-            <circle cx="11" cy="11" r="7"></circle>
-            <path d="m20 20-3.5-3.5"></path>
-          </svg>
-          <input id="search-input" type="search" placeholder="搜索代码、名称或行业" autocomplete="off" spellcheck="false" maxlength="40" aria-label="搜索股票代码、名称或行业">
-          <button class="search-clear hidden" id="search-clear" type="button" aria-label="清除搜索">×</button>
+        <div class="movers-grid">
+          <div class="movers-col">
+            <h3 class="movers-head">涨幅榜</h3>
+            <ol class="movers movers-full" id="gainers-list">
+              <li class="mover-empty">加载中…</li>
+            </ol>
+          </div>
+          <div class="movers-col">
+            <h3 class="movers-head">跌幅榜</h3>
+            <ol class="movers movers-full" id="losers-list">
+              <li class="mover-empty">加载中…</li>
+            </ol>
+          </div>
         </div>
-      </div>
+      </section>
 
-      <div class="table-wrap" id="table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th scope="col">代码</th>
-              <th scope="col">名称</th>
-              <th scope="col" class="col-industry">行业</th>
-              <th scope="col" class="num">收盘价</th>
-              <th scope="col" class="num">涨跌额</th>
-              <th scope="col" class="num">涨跌幅</th>
-              <th scope="col" class="num">成交量（手）</th>
-              <th scope="col" class="num">交易日</th>
-            </tr>
-          </thead>
-          <tbody id="stock-rows"></tbody>
-        </table>
-      </div>
-
-      <div class="table-foot">
-        <span class="muted small" id="table-info">正在加载…</span>
-        <div class="pager">
-          <button class="btn btn-small" id="prev-page" type="button" disabled>上一页</button>
-          <span class="page-num" id="page-info">1 / 1</span>
-          <button class="btn btn-small" id="next-page" type="button" disabled>下一页</button>
+      <section class="card rank-card list-panel" id="panel-ranking" role="tabpanel" aria-label="指标共振榜" hidden>
+        <div class="card-head">
+          <div>
+            <h2>指标共振榜</h2>
+            <p class="muted small rank-sub" id="rank-sub">按多指标共振分数排序，仅为指标展示</p>
+            <p class="muted small">仅指标展示，不构成择时依据</p>
+          </div>
+          <span class="muted small" id="rank-date">—</span>
         </div>
-      </div>
+        <div class="table-wrap rank-wrap">
+          <table class="rank-table">
+            <thead>
+              <tr>
+                <th scope="col" class="rank-col">#</th>
+                <th scope="col">代码</th>
+                <th scope="col">名称</th>
+                <th scope="col" class="col-industry">行业</th>
+                <th scope="col" class="num">评分</th>
+                <th scope="col">方向</th>
+                <th scope="col" class="num col-align">一致度</th>
+                <th scope="col" class="num">收盘价</th>
+                <th scope="col" class="num col-stop">止损</th>
+              </tr>
+            </thead>
+            <tbody id="rank-rows">
+              <tr>
+                <td class="table-empty" colspan="9">加载中…</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="card rank-card list-panel" id="panel-screen" role="tabpanel" aria-label="拐点分类" hidden>
+        <div class="card-head">
+          <div>
+            <h2>拐点分类</h2>
+            <p class="muted small rank-sub">依据 MA5/MA20 拐头、位置、量能、OBV 振幅与一字板等特征分类；当前全量保留，不做排除。</p>
+            <p class="muted small">仅指标展示，不构成择时依据</p>
+          </div>
+          <div class="screen-controls">
+            <span class="muted small" id="screen-date">—</span>
+            <span class="muted small" id="screen-filter-hint">全部类别</span>
+            <button class="btn btn-small" id="turned-toggle" type="button" aria-pressed="false" title="只保留 MA5 与 MA20 均已拐头并处于新鲜窗口内的股票">只看已拐头</button>
+          </div>
+        </div>
+
+        <div class="kind-tabs-wrap">
+          <div class="tabs" id="kind-tabs" role="tablist" aria-label="拐点类型筛选"></div>
+        </div>
+
+        <div class="table-wrap rank-wrap">
+          <table class="rank-table screen-table">
+            <thead>
+              <tr>
+                <th scope="col" class="rank-col">#</th>
+                <th scope="col">代码</th>
+                <th scope="col">名称</th>
+                <th scope="col" class="col-industry">行业</th>
+                <th scope="col">类型</th>
+                <th scope="col">入选</th>
+                <th scope="col">拐头</th>
+                <th scope="col">OBV 背离</th>
+                <th scope="col" class="num">收盘价</th>
+                <th scope="col" class="num">位置</th>
+                <th scope="col" class="num">量比</th>
+                <th scope="col" class="num">OBV 效率</th>
+                <th scope="col" class="num">振幅扩张</th>
+                <th scope="col" class="num">MA5 斜率</th>
+                <th scope="col" class="num">MA20 斜率</th>
+                <th scope="col" class="num">ATR%</th>
+              </tr>
+            </thead>
+            <tbody id="screen-rows">
+              <tr>
+                <td class="table-empty" colspan="16">尚未加载</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="screen-foot">
+          <span class="muted small" id="screen-info">尚未加载</span>
+          <span class="muted small">位置为 60 日区间分位 · 斜率为每日百分比 · 点击代码查看 K 线</span>
+        </div>
+      </section>
     </section>
 
     <footer class="footer">

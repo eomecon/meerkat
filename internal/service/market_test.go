@@ -26,7 +26,7 @@ func (f *fakeMarketRepo) Kline(_ context.Context, _ string, days int) (domain.Kl
 	return f.series, nil
 }
 
-func (f *fakeMarketRepo) Screen(context.Context, string, bool, int) (domain.ScreenPage, error) {
+func (f *fakeMarketRepo) Screen(context.Context, string, bool, int, domain.MarketFilter) (domain.ScreenPage, error) {
 	return domain.ScreenPage{}, nil
 }
 

@@ -35,7 +35,7 @@ type MarketService interface {
 	Overview(ctx context.Context, filter domain.MarketFilter) (domain.Overview, error)
 	ListStocks(ctx context.Context, keyword string, page, pageSize int, filter domain.MarketFilter) (domain.StockPage, error)
 	Kline(ctx context.Context, code string, days int) (domain.KlineSeries, error)
-	Screen(ctx context.Context, kind string, turned bool, limit int) (domain.ScreenPage, error)
+	Screen(ctx context.Context, kind string, turned bool, limit int, filter domain.MarketFilter) (domain.ScreenPage, error)
 }
 
 // Server 使用 yap 引擎提供行情 API 和静态页面。
@@ -262,11 +262,16 @@ func (s *Server) handleScreen(ctx *yap.Context) {
 		writeError(ctx, http.StatusBadRequest, "turned 只支持 1 或 0")
 		return
 	}
+	filter, ok := parseMarketFilter(ctx)
+	if !ok {
+		writeError(ctx, http.StatusBadRequest, "filter 只支持 main 或 all")
+		return
+	}
 
 	reqCtx, cancel := context.WithTimeout(ctx.Context(), 12*time.Second)
 	defer cancel()
 
-	data, err := s.market.Screen(reqCtx, kind, turned, limit)
+	data, err := s.market.Screen(reqCtx, kind, turned, limit, filter)
 	if err != nil {
 		s.log.Error("查询拐点分类失败", "err", err, "kind", kind)
 		writeError(ctx, http.StatusInternalServerError, "查询拐点分类失败")

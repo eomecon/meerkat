@@ -26,15 +26,16 @@ type fakeStore struct {
 	screen      domain.ScreenPage
 	screenErr   error
 
-	gotKeyword     string
-	gotPage        int
-	gotPageSize    int
-	gotFilter      domain.MarketFilter
-	gotCode        string
-	gotDays        int
-	gotScreenKind  string
-	gotScreenLimit int
-	gotScreenTurn  bool
+	gotKeyword      string
+	gotPage         int
+	gotPageSize     int
+	gotFilter       domain.MarketFilter
+	gotCode         string
+	gotDays         int
+	gotScreenKind   string
+	gotScreenLimit  int
+	gotScreenTurn   bool
+	gotScreenFilter domain.MarketFilter
 }
 
 func (f *fakeStore) Overview(_ context.Context, filter domain.MarketFilter) (domain.Overview, error) {
@@ -56,10 +57,11 @@ func (f *fakeStore) Kline(_ context.Context, code string, days int) (domain.Klin
 	return f.series, f.klineErr
 }
 
-func (f *fakeStore) Screen(_ context.Context, kind string, turned bool, limit int) (domain.ScreenPage, error) {
+func (f *fakeStore) Screen(_ context.Context, kind string, turned bool, limit int, filter domain.MarketFilter) (domain.ScreenPage, error) {
 	f.gotScreenKind = kind
 	f.gotScreenTurn = turned
 	f.gotScreenLimit = limit
+	f.gotScreenFilter = filter
 	return f.screen, f.screenErr
 }
 
@@ -501,7 +503,11 @@ func TestHealthAndStatic(t *testing.T) {
 		t.Fatalf("index Content-Type = %q", ct)
 	}
 	index := rec.Body.String()
-	for _, want := range []string{"Meerkat", "/app.js", "/style.css", "/vendor/echarts.min.js", "/screen.html"} {
+	for _, want := range []string{
+		"Meerkat", "/app.js", "/style.css", "/vendor/echarts.min.js",
+		`data-list="stocks"`, `data-list="movers"`, `data-list="ranking"`, `data-list="screen"`,
+		`id="panel-stocks"`, `id="panel-movers"`, `id="panel-ranking"`, `id="panel-screen"`,
+	} {
 		if !strings.Contains(index, want) {
 			t.Fatalf("index missing %q", want)
 		}
@@ -510,7 +516,6 @@ func TestHealthAndStatic(t *testing.T) {
 	for _, asset := range []string{
 		"/style.css", "/app.js", "/favicon.svg", "/vendor/echarts.min.js",
 		"/js/api.js", "/js/model.js", "/js/view.js", "/js/presenter.js", "/js/kline-modal.js",
-		"/screen.html", "/js/screen.js",
 	} {
 		rec = doRequest(t, server, http.MethodGet, asset)
 		if rec.Code != http.StatusOK {
@@ -530,13 +535,13 @@ func TestScreenEndpoint(t *testing.T) {
 			VolRatio: 0.9, ATRPct: 2.1, AmpExpand: 1.1, ObvEff: 0.55, MA5Slope: 0.12, MA20Slope: 0.05,
 		}},
 	}}
-	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/screen?kind=absorb&limit=50&turned=1")
+	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/screen?kind=absorb&limit=50&turned=1&filter=main")
 
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
 	}
-	if st.gotScreenKind != "absorb" || st.gotScreenLimit != 50 || !st.gotScreenTurn {
-		t.Fatalf("store args = %q %d %v", st.gotScreenKind, st.gotScreenLimit, st.gotScreenTurn)
+	if st.gotScreenKind != "absorb" || st.gotScreenLimit != 50 || !st.gotScreenTurn || !st.gotScreenFilter.MainBoardOnly {
+		t.Fatalf("store args = %q %d %v %+v", st.gotScreenKind, st.gotScreenLimit, st.gotScreenTurn, st.gotScreenFilter)
 	}
 
 	var body domain.ScreenPage

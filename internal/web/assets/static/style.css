@@ -283,16 +283,25 @@ summary:focus-visible {
 /* ---------- 布局 ---------- */
 
 .wrap {
+  display: grid;
+  grid-template-columns: minmax(0, 300px) minmax(0, 1fr);
+  gap: 16px;
+  align-items: start;
   max-width: 1440px;
   margin: 0 auto;
   padding: 20px 24px 32px;
+}
+
+.banner,
+.footer {
+  grid-column: 1 / -1;
 }
 
 .banner {
   display: flex;
   align-items: center;
   gap: 10px;
-  margin-bottom: 16px;
+  margin-bottom: 0;
   padding: 11px 14px;
   border: 1px solid rgba(242, 180, 75, 0.28);
   border-radius: 11px;
@@ -324,6 +333,52 @@ summary:focus-visible {
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 14px;
   margin-bottom: 16px;
+}
+
+.status-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.status-col .kpis {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 0;
+}
+
+.status-col .kpi {
+  padding: 11px 12px 10px;
+}
+
+.status-col .kpi-label {
+  font-size: 10.5px;
+  letter-spacing: 0.06em;
+}
+
+.status-col .kpi-value {
+  margin-top: 4px;
+  font-size: 18px;
+}
+
+.status-col .kpi-breadth-value {
+  font-size: 16px;
+}
+
+.status-col .kpi-sub {
+  margin-top: 4px;
+  font-size: 10.5px;
+  white-space: normal;
+}
+
+.status-col .breadth {
+  height: 4px;
+  margin-top: 6px;
+}
+
+.status-col .card-head {
+  padding: 11px 13px;
 }
 
 .card {
@@ -416,17 +471,6 @@ summary:focus-visible {
 
 .breadth .b-down {
   background: var(--down);
-}
-
-.layout {
-  display: block;
-}
-
-.side {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 16px;
-  min-width: 0;
 }
 
 .card-head {
@@ -849,6 +893,55 @@ summary:focus-visible {
   text-align: center;
 }
 
+.movers-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  padding: 4px 6px 10px;
+}
+
+.movers-col {
+  min-width: 0;
+}
+
+.movers-col + .movers-col {
+  border-left: 1px solid var(--line);
+}
+
+.movers-head {
+  margin: 0;
+  padding: 6px 14px 4px;
+  color: var(--text-3);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+}
+
+.movers-full {
+  padding: 2px 8px 8px;
+  min-height: 0;
+}
+
+.movers-full .mover {
+  padding: 10px;
+}
+
+.movers-full .mover-name {
+  font-size: 13.5px;
+}
+
+.movers-full .mover-code {
+  font-size: 11px;
+}
+
+.movers-full .mover-price,
+.movers-full .mover-pct {
+  font-size: 13px;
+}
+
+.movers-full .mover-pct {
+  min-width: 64px;
+}
+
 /* ---------- 同步状态 ---------- */
 
 .sync-card {
@@ -970,20 +1063,51 @@ summary:focus-visible {
   word-break: break-word;
 }
 
-/* ---------- 列表过滤 ---------- */
+/* ---------- 列表切换 ---------- */
 
-.filter-bar {
+.list-section {
+  margin-top: 0;
+}
+
+.list-bar {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 12px;
-  margin-top: 16px;
+  margin-bottom: 10px;
   padding: 0 2px;
 }
 
-.filter-bar + .rank-card {
-  margin-top: 10px;
+.list-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  min-width: 0;
 }
+
+.list-tabs .tab {
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 7px;
+  font-size: 13px;
+}
+
+.list-hint {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.list-section .list-panel {
+  margin-top: 0;
+}
+
+.list-panel[hidden] {
+  display: none;
+}
+
+/* ---------- 列表过滤 ---------- */
 
 .switch {
   display: inline-flex;
@@ -1138,6 +1262,136 @@ summary:focus-visible {
   color: var(--text-2);
 }
 
+/* ---------- 拐点分类 ---------- */
+
+.kind-tabs-wrap {
+  overflow-x: auto;
+  margin: 14px 18px 12px;
+  padding-bottom: 2px;
+}
+
+.kind-tabs-wrap .tabs {
+  min-width: max-content;
+}
+
+.tab-count {
+  margin-left: 5px;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  color: var(--text-3);
+}
+
+.tab.active .tab-count {
+  color: var(--accent);
+}
+
+.screen-table {
+  min-width: 1000px;
+}
+
+.screen-table thead th,
+.screen-table tbody td {
+  padding-left: 10px;
+  padding-right: 10px;
+}
+
+#panel-screen .table-wrap {
+  max-height: 610px;
+}
+
+.kind-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.kind-absorb {
+  background: rgba(90, 169, 255, 0.16);
+  color: #7fbfff;
+}
+
+.kind-range_cost {
+  background: rgba(90, 169, 255, 0.09);
+  color: #9cc9ff;
+}
+
+.kind-breakout {
+  background: var(--up-soft);
+  color: var(--up);
+}
+
+.kind-weak_rebound {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-3);
+}
+
+.kind-distribution {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.kind-limit_board {
+  background: rgba(246, 70, 93, 0.2);
+  color: #ff7a8a;
+}
+
+.kind-abandoned {
+  background: rgba(14, 203, 129, 0.1);
+  color: #67d9aa;
+}
+
+.kind-unknown {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-3);
+}
+
+.pass-chip {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 7px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+}
+
+.pass-chip.is-on {
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.pass-chip.is-off {
+  background: rgba(255, 255, 255, 0.05);
+  color: var(--text-3);
+}
+
+.screen-controls {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.btn-small.is-on {
+  border-color: rgba(242, 180, 75, 0.4);
+  background: var(--accent-soft);
+  color: var(--accent);
+}
+
+.screen-foot {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: 8px 16px;
+  padding: 10px 18px;
+  border-top: 1px solid var(--line-soft);
+}
+
 /* ---------- 股票列表 ---------- */
 
 .table-card {
@@ -1151,6 +1405,12 @@ summary:focus-visible {
 
 .table-head h2 {
   margin-bottom: 3px;
+}
+
+.table-tools {
+  display: flex;
+  align-items: center;
+  gap: 14px;
 }
 
 .search {
@@ -1394,7 +1654,7 @@ tr.is-selected .code-btn {
   justify-content: center;
   gap: 8px;
   flex-wrap: wrap;
-  padding: 26px 8px 4px;
+  padding: 10px 8px 4px;
   color: var(--text-3);
   font-size: 11px;
   text-align: center;
@@ -1479,14 +1739,23 @@ tr.is-selected .code-btn {
 /* ---------- 响应式 ---------- */
 
 @media (max-width: 1120px) {
-  .layout {
+  .wrap {
     grid-template-columns: minmax(0, 1fr);
   }
 
-  .side {
+  .status-col {
     display: grid;
-    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
-    gap: 16px;
+    grid-template-columns: minmax(0, 1fr);
+    align-items: start;
+  }
+
+  .status-col .kpis {
+    grid-column: 1 / -1;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+
+  .status-col .sync-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
   }
 
   .movers {
@@ -1495,7 +1764,7 @@ tr.is-selected .code-btn {
 }
 
 @media (max-width: 900px) {
-  .kpis {
+  .status-col .kpis {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
@@ -1555,11 +1824,11 @@ tr.is-selected .code-btn {
     font-size: 22px;
   }
 
-  .layout {
+  .wrap {
     gap: 12px;
   }
 
-  .side {
+  .status-col {
     grid-template-columns: minmax(0, 1fr);
     gap: 12px;
   }
@@ -1612,20 +1881,42 @@ tr.is-selected .code-btn {
     display: none;
   }
 
-  .filter-bar {
-    margin-top: 12px;
-  }
-
-  .filter-hint {
+  .list-hint {
     display: none;
   }
 
-  .filter-bar + .rank-card {
-    margin-top: 8px;
+  .list-tabs .tab {
+    height: 28px;
+    padding: 0 11px;
+    font-size: 12px;
   }
 
-  .rank-card {
-    margin-top: 12px;
+  .list-bar {
+    flex-wrap: wrap;
+    row-gap: 8px;
+  }
+
+  .list-tabs {
+    order: 1;
+    margin-left: auto;
+  }
+
+  .list-bar-left {
+    order: 2;
+    width: 100%;
+  }
+
+  .movers-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .movers-col + .movers-col {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .status-col .sync-grid {
+    grid-template-columns: 1fr 1fr;
   }
 
   .chart-foot {
@@ -1641,9 +1932,23 @@ tr.is-selected .code-btn {
     flex-wrap: wrap;
   }
 
+  .table-tools {
+    width: 100%;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+
   .search {
     width: 100%;
     max-width: none;
+  }
+
+  .kind-tabs-wrap {
+    margin: 12px 14px 10px;
+  }
+
+  #panel-screen .table-wrap {
+    max-height: 460px;
   }
 
   .table-wrap {
@@ -1786,10 +2091,6 @@ tr.is-selected .code-btn {
 
   .kline-dialog .chart-body {
     height: 52vh;
-  }
-
-  .side {
-    grid-template-columns: minmax(0, 1fr);
   }
 }
 

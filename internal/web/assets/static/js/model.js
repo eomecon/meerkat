@@ -3,6 +3,7 @@ import { api } from './api.js';
 const API = {
   overview: '/api/overview',
   stocks: '/api/stocks',
+  screen: '/api/screen',
 };
 
 export class MarketModel {
@@ -17,5 +18,14 @@ export class MarketModel {
     params.set('page', String(page));
     params.set('page_size', String(pageSize));
     return api(API.stocks + '?' + params.toString());
+  }
+
+  screen({ kind = '', turned = false, limit = 300, mainOnly = false } = {}) {
+    const params = new URLSearchParams();
+    if (kind) params.set('kind', kind);
+    if (turned) params.set('turned', '1');
+    if (mainOnly) params.set('filter', 'main');
+    params.set('limit', String(limit));
+    return api(API.screen + '?' + params.toString());
   }
 }

@@ -40,10 +40,15 @@ const latestScreenDateSQL = `
 SELECT trade_date FROM screen ORDER BY trade_date DESC LIMIT 1;
 `
 
+const screenMainFilter = `
+  AND ($mainOnly = false OR code IN (
+    SELECT VALUE code FROM stock WHERE ` + mainBoardStockFilter + `
+  ))`
+
 const screenBucketSQL = `
 SELECT kind, count() AS total, math::sum(IF passed THEN 1 ELSE 0 END) AS passed
 FROM screen
-WHERE ($turned = false OR turned_up = true)
+WHERE ($turned = false OR turned_up = true)` + screenMainFilter + `
 GROUP BY kind;
 `
 
@@ -52,7 +57,7 @@ SELECT code, trade_date, kind, passed, turned_up, obv_div, close, pos, vol_ratio
        amp_expand, obv_eff, ma5_slope, ma20_slope,
        (SELECT name, symbol, industry ?? "" AS industry FROM stock WHERE code = $parent.code)[0] AS stock
 FROM screen
-WHERE ($kind = "" OR kind = $kind) AND ($turned = false OR turned_up = true)
+WHERE ($kind = "" OR kind = $kind) AND ($turned = false OR turned_up = true)` + screenMainFilter + `
 ORDER BY rank_score DESC, code ASC
 LIMIT $limit;
 `
@@ -136,7 +141,7 @@ func (s *Store) UpsertScreens(ctx context.Context, items []domain.ScreenSnapshot
 }
 
 // Screen 返回拐点分类的计数与明细；kind 为空时返回全部类型。
-func (s *Store) Screen(ctx context.Context, kind string, turned bool, limit int) (domain.ScreenPage, error) {
+func (s *Store) Screen(ctx context.Context, kind string, turned bool, limit int, filter domain.MarketFilter) (domain.ScreenPage, error) {
 	out := domain.ScreenPage{
 		Buckets: []domain.ScreenBucket{},
 		Items:   []domain.ScreenRank{},
@@ -159,7 +164,7 @@ func (s *Store) Screen(ctx context.Context, kind string, turned bool, limit int)
 		Passed int    `json:"passed"`
 	}
 	bucketRes, err := surrealdb.Query[[]bucketRow](ctx, s.db, screenBucketSQL,
-		map[string]any{"turned": turned})
+		map[string]any{"turned": turned, "mainOnly": filter.MainBoardOnly})
 	if err != nil {
 		return out, fmt.Errorf("统计拐点分类失败: %w", err)
 	}
@@ -196,7 +201,7 @@ func (s *Store) Screen(ctx context.Context, kind string, turned bool, limit int)
 		} `json:"stock"`
 	}
 	res, err := surrealdb.Query[[]rankRow](ctx, s.db, screenRankSQL,
-		map[string]any{"kind": kind, "turned": turned, "limit": limit})
+		map[string]any{"kind": kind, "turned": turned, "limit": limit, "mainOnly": filter.MainBoardOnly})
 	if err != nil {
 		return out, fmt.Errorf("查询拐点分类失败: %w", err)
 	}

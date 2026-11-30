@@ -101,10 +101,10 @@ func (s *Store) Overview(ctx context.Context, filter domain.MarketFilter) (domai
 			out.Volume = int64(row.Volume)
 		}
 
-		if out.Gainers, err = s.movers(ctx, gainersSQL, latest, 6, filter.MainBoardOnly); err != nil {
+		if out.Gainers, err = s.movers(ctx, gainersSQL, latest, 10, filter.MainBoardOnly); err != nil {
 			return out, err
 		}
-		if out.Losers, err = s.movers(ctx, losersSQL, latest, 6, filter.MainBoardOnly); err != nil {
+		if out.Losers, err = s.movers(ctx, losersSQL, latest, 10, filter.MainBoardOnly); err != nil {
 			return out, err
 		}
 		if out.Signals, err = s.topSignals(ctx, 10, filter.MainBoardOnly); err != nil {
