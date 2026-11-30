@@ -3,7 +3,7 @@ module github.com/eomecon/meerkat
 go 1.27
 
 require (
-	github.com/eomecon/flytrap v0.0.0-20261128133812-d20ec0edcaec
+	github.com/eomecon/flytrap v0.0.0-20261130073850-a2dfd60699ef
 	github.com/goplus/cobra v1.10.8
 	github.com/goplus/yap v0.9.5
 	github.com/robfig/cron/v3 v3.0.1
@@ -17,5 +17,3 @@ require (
 	github.com/qiniu/x v1.16.3 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 )
-
-replace github.com/eomecon/flytrap => ../flytrap
