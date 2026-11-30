@@ -56,13 +56,14 @@ func newRootCmd() *cobra.Command {
   LOG_LEVEL         debug/info/warn/error（默认 info）`,
 		Example: `  meerkat sync --mode full --days 120   # 全量同步最近 120 个交易日
   meerkat sync --mode incr              # 增量同步
+  meerkat derive                        # 基于已入库 K 线重算信号与分类
   meerkat serve                         # 定时同步 + 行情看板（http://127.0.0.1:8080）`,
 		Version:       version,
 		SilenceErrors: true,
 		SilenceUsage:  true,
 	}
 	root.SetVersionTemplate("meerkat {{.Version}}\n")
-	root.AddCommand(newSyncCmd(), newServeCmd(), newVersionCmd())
+	root.AddCommand(newSyncCmd(), newDeriveCmd(), newServeCmd(), newVersionCmd())
 	return root
 }
 
@@ -164,6 +165,46 @@ func newSyncCmd() *cobra.Command {
 	flags.StringVar(&codesRaw, "codes", "", "仅同步指定代码，逗号分隔（调试用）")
 	flags.IntVar(&concurrency, "concurrency", 0, "并发数（默认读取 SYNC_CONCURRENCY，未设置时为 6）")
 	return cmd
+}
+
+func newDeriveCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "derive",
+		Short: "基于已入库 K 线重算共振信号与拐点分类",
+		Long:  "不访问行情源，直接用 SurrealDB 中已有的日 K 重算共振信号、拐点分类与排序分。",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+			if err := cfg.Validate(); err != nil {
+				return err
+			}
+
+			loc, err := time.LoadLocation(cfg.Timezone)
+			if err != nil {
+				return err
+			}
+
+			logger := newLogger(cfg.LogLevel)
+			slog.SetDefault(logger)
+
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+
+			repo, err := store.Open(ctx, cfg)
+			if err != nil {
+				return fmt.Errorf("连接 SurrealDB 失败: %w", err)
+			}
+			defer repo.Close(context.Background())
+
+			syncSvc := service.NewSync(repo, source.NewClient(cfg.Timeout, cfg.RateLimit), logger, loc)
+			signals, screens := syncSvc.RefreshDerived(ctx)
+			logger.Info("重算完成", "signals", signals, "screens", screens)
+			return nil
+		},
+	}
 }
 
 func newServeCmd() *cobra.Command {

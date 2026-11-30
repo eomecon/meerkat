@@ -26,6 +26,10 @@ func (f *fakeMarketRepo) Kline(_ context.Context, _ string, days int) (domain.Kl
 	return f.series, nil
 }
 
+func (f *fakeMarketRepo) Screen(context.Context, string, bool, int) (domain.ScreenPage, error) {
+	return domain.ScreenPage{}, nil
+}
+
 func TestMarketKlineSignalWindow(t *testing.T) {
 	day := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	items := make([]domain.KlinePoint, 0, 130)

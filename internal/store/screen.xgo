@@ -1,0 +1,235 @@
+package store
+
+import (
+	"context"
+	"fmt"
+
+	surrealdb "github.com/surrealdb/surrealdb.go"
+
+	"github.com/eomecon/meerkat/internal/domain"
+)
+
+const upsertScreenSQL = `
+INSERT INTO screen $rows ON DUPLICATE KEY UPDATE
+  trade_date = $input.trade_date,
+  kind = $input.kind,
+  passed = $input.passed,
+  close = $input.close,
+  pos = $input.pos,
+  drawdown = $input.drawdown,
+  vol_ratio = $input.vol_ratio,
+  vr = $input.vr,
+  max_jump = $input.max_jump,
+  atr_pct = $input.atr_pct,
+  amp_expand = $input.amp_expand,
+  lower_wick = $input.lower_wick,
+  disp = $input.disp,
+  obv_eff = $input.obv_eff,
+  obv_div = $input.obv_div,
+  turned_up = $input.turned_up,
+  has_one_word = $input.has_one_word,
+  ma5_slope = $input.ma5_slope,
+  ma20_slope = $input.ma20_slope,
+  rank_score = $input.rank_score,
+  updated_at = time::now();
+`
+
+const pruneScreenSQL = `DELETE screen WHERE code NOT IN $codes;`
+
+const latestScreenDateSQL = `
+SELECT trade_date FROM screen ORDER BY trade_date DESC LIMIT 1;
+`
+
+const screenBucketSQL = `
+SELECT kind, count() AS total, math::sum(IF passed THEN 1 ELSE 0 END) AS passed
+FROM screen
+WHERE ($turned = false OR turned_up = true)
+GROUP BY kind;
+`
+
+const screenRankSQL = `
+SELECT code, trade_date, kind, passed, turned_up, obv_div, close, pos, vol_ratio, atr_pct,
+       amp_expand, obv_eff, ma5_slope, ma20_slope,
+       (SELECT name, symbol, industry ?? "" AS industry FROM stock WHERE code = $parent.code)[0] AS stock
+FROM screen
+WHERE ($kind = "" OR kind = $kind) AND ($turned = false OR turned_up = true)
+ORDER BY rank_score DESC, code ASC
+LIMIT $limit;
+`
+
+const stockNameSQL = `SELECT code, name FROM stock;`
+
+// LoadStockNames 返回 code -> name，用于拐点分类里判定 ST 涨停幅度。
+func (s *Store) LoadStockNames(ctx context.Context) (map[string]string, error) {
+	type row struct {
+		Code string `json:"code"`
+		Name string `json:"name"`
+	}
+	res, err := surrealdb.Query[[]row](ctx, s.db, stockNameSQL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("查询股票名称失败: %w", err)
+	}
+	out := make(map[string]string)
+	if len(*res) == 0 {
+		return out, nil
+	}
+	for _, r := range (*res)[0].Result {
+		out[r.Code] = r.Name
+	}
+	return out, nil
+}
+
+// UpsertScreens 批量写入最新拐点分类，并清理本次未覆盖的旧记录。
+func (s *Store) UpsertScreens(ctx context.Context, items []domain.ScreenSnapshot) error {
+	if len(items) == 0 {
+		return nil
+	}
+
+	const chunkSize = 500
+	for from := 0; from < len(items); from += chunkSize {
+		to := from + chunkSize
+		if to > len(items) {
+			to = len(items)
+		}
+		rows := make([]map[string]any, 0, to-from)
+		for _, item := range items[from:to] {
+			rows = append(rows, map[string]any{
+				"id":           item.Code,
+				"code":         item.Code,
+				"trade_date":   item.TradeDate,
+				"kind":         item.Kind,
+				"passed":       item.Pass,
+				"close":        item.Close,
+				"pos":          item.Pos,
+				"drawdown":     item.Drawdown,
+				"vol_ratio":    item.VolRatio,
+				"vr":           item.VR,
+				"max_jump":     item.MaxJump,
+				"atr_pct":      item.ATRPct,
+				"amp_expand":   item.AmpExpand,
+				"lower_wick":   item.LowerWick,
+				"disp":         item.Disp,
+				"obv_eff":      item.ObvEff,
+				"obv_div":      item.ObvDiv,
+				"turned_up":    item.TurnedUp,
+				"has_one_word": item.HasOneWord,
+				"ma5_slope":    item.MA5Slope,
+				"ma20_slope":   item.MA20Slope,
+				"rank_score":   item.RankScore,
+			})
+		}
+		if _, err := surrealdb.Query[any](ctx, s.db, upsertScreenSQL,
+			map[string]any{"rows": rows}); err != nil {
+			return fmt.Errorf("写入拐点分类失败: %w", err)
+		}
+	}
+
+	codes := make([]string, 0, len(items))
+	for _, item := range items {
+		codes = append(codes, item.Code)
+	}
+	if _, err := surrealdb.Query[any](ctx, s.db, pruneScreenSQL,
+		map[string]any{"codes": codes}); err != nil {
+		return fmt.Errorf("清理过期拐点分类失败: %w", err)
+	}
+	return nil
+}
+
+// Screen 返回拐点分类的计数与明细；kind 为空时返回全部类型。
+func (s *Store) Screen(ctx context.Context, kind string, turned bool, limit int) (domain.ScreenPage, error) {
+	out := domain.ScreenPage{
+		Buckets: []domain.ScreenBucket{},
+		Items:   []domain.ScreenRank{},
+	}
+
+	type dateRow struct {
+		TradeDate string `json:"trade_date"`
+	}
+	dateRes, err := surrealdb.Query[[]dateRow](ctx, s.db, latestScreenDateSQL, nil)
+	if err != nil {
+		return out, fmt.Errorf("查询拐点分类交易日失败: %w", err)
+	}
+	if len(*dateRes) > 0 && len((*dateRes)[0].Result) > 0 {
+		out.TradeDate = (*dateRes)[0].Result[0].TradeDate
+	}
+
+	type bucketRow struct {
+		Kind   string `json:"kind"`
+		Total  int    `json:"total"`
+		Passed int    `json:"passed"`
+	}
+	bucketRes, err := surrealdb.Query[[]bucketRow](ctx, s.db, screenBucketSQL,
+		map[string]any{"turned": turned})
+	if err != nil {
+		return out, fmt.Errorf("统计拐点分类失败: %w", err)
+	}
+	if len(*bucketRes) > 0 {
+		for _, row := range (*bucketRes)[0].Result {
+			out.Buckets = append(out.Buckets, domain.ScreenBucket{
+				Kind:   row.Kind,
+				Total:  row.Total,
+				Passed: row.Passed,
+			})
+			out.Total += row.Total
+		}
+	}
+
+	type rankRow struct {
+		Code      string  `json:"code"`
+		TradeDate string  `json:"trade_date"`
+		Kind      string  `json:"kind"`
+		Passed    bool    `json:"passed"`
+		TurnedUp  bool    `json:"turned_up"`
+		ObvDiv    bool    `json:"obv_div"`
+		Close     float64 `json:"close"`
+		Pos       float64 `json:"pos"`
+		VolRatio  float64 `json:"vol_ratio"`
+		ATRPct    float64 `json:"atr_pct"`
+		AmpExpand float64 `json:"amp_expand"`
+		ObvEff    float64 `json:"obv_eff"`
+		MA5Slope  float64 `json:"ma5_slope"`
+		MA20Slope float64 `json:"ma20_slope"`
+		Stock     *struct {
+			Name     string `json:"name"`
+			Symbol   string `json:"symbol"`
+			Industry string `json:"industry"`
+		} `json:"stock"`
+	}
+	res, err := surrealdb.Query[[]rankRow](ctx, s.db, screenRankSQL,
+		map[string]any{"kind": kind, "turned": turned, "limit": limit})
+	if err != nil {
+		return out, fmt.Errorf("查询拐点分类失败: %w", err)
+	}
+	if len(*res) == 0 {
+		return out, nil
+	}
+	for i, row := range (*res)[0].Result {
+		item := domain.ScreenRank{
+			Rank:      i + 1,
+			Code:      row.Code,
+			TradeDate: row.TradeDate,
+			Kind:      row.Kind,
+			Pass:      row.Passed,
+			TurnedUp:  row.TurnedUp,
+			ObvDiv:    row.ObvDiv,
+			Close:     row.Close,
+			Pos:       row.Pos,
+			VolRatio:  row.VolRatio,
+			ATRPct:    row.ATRPct,
+			AmpExpand: row.AmpExpand,
+			ObvEff:    row.ObvEff,
+			MA5Slope:  row.MA5Slope,
+			MA20Slope: row.MA20Slope,
+		}
+		if row.Stock != nil {
+			item.Name = row.Stock.Name
+			item.Symbol = row.Stock.Symbol
+			item.Industry = row.Stock.Industry
+		}
+		if item.Name == "" {
+			item.Name = item.Code
+		}
+		out.Items = append(out.Items, item)
+	}
+	return out, nil
+}

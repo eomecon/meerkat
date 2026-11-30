@@ -419,15 +419,12 @@ summary:focus-visible {
 }
 
 .layout {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) 330px;
-  gap: 16px;
-  align-items: start;
+  display: block;
 }
 
 .side {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
   min-width: 0;
 }
@@ -674,7 +671,8 @@ summary:focus-visible {
   padding: 0 6px;
 }
 
-#chart {
+#chart,
+#kd-chart {
   width: 100%;
   height: 100%;
 }
@@ -1740,6 +1738,58 @@ tr.is-selected .code-btn {
 
   .topbar-right {
     gap: 4px;
+  }
+}
+
+/* ---------- K 线弹窗 ---------- */
+
+.kline-dialog {
+  width: min(1080px, calc(100vw - 32px));
+  max-width: none;
+  max-height: calc(100vh - 48px);
+  margin: auto;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 30px 90px -24px rgba(0, 0, 0, 0.9);
+  overflow: auto;
+}
+
+.kline-dialog::backdrop {
+  background: rgba(4, 8, 14, 0.72);
+  backdrop-filter: blur(3px);
+}
+
+.kline-dialog .chart-card {
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  box-shadow: none;
+  overflow: hidden;
+}
+
+.kline-dialog .chart-body {
+  height: min(62vh, 560px);
+}
+
+.kline-close {
+  margin-left: auto;
+}
+
+@media (max-width: 720px) {
+  .kline-dialog {
+    width: calc(100vw - 16px);
+    max-height: calc(100vh - 16px);
+  }
+
+  .kline-dialog .chart-body {
+    height: 52vh;
+  }
+
+  .side {
+    grid-template-columns: minmax(0, 1fr);
   }
 }
 

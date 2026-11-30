@@ -44,6 +44,7 @@
           <span class="dot" aria-hidden="true"></span>
           <span id="sync-pill-text">同步状态</span>
         </span>
+        <a class="btn btn-ghost" href="/screen.html" title="查看 MA5/MA20 拐点分类">拐点分类</a>
         <button class="btn btn-ghost" id="refresh-btn" type="button" title="刷新全部数据">
           <svg class="refresh-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
             <path d="M21 12a9 9 0 1 1-2.64-6.36"></path>
@@ -102,55 +103,6 @@
     </section>
 
     <div class="layout">
-      <section class="card chart-card" id="chart-card" aria-label="个股日 K 线">
-        <div class="chart-head">
-          <div class="chart-id">
-            <h2 id="chart-name">选择股票查看 K 线</h2>
-            <div class="chart-meta">
-              <span class="badge hidden" id="chart-code">--</span>
-              <span class="badge badge-ghost hidden" id="chart-market"></span>
-              <span class="muted small" id="chart-date"></span>
-            </div>
-          </div>
-          <div class="chart-quote">
-            <span class="quote-price" id="chart-close">—</span>
-            <span class="quote-change" id="chart-change"></span>
-          </div>
-          <div class="segmented" id="range-tabs" role="group" aria-label="K 线周期">
-            <button type="button" data-days="20">1 月</button>
-            <button type="button" data-days="60">3 月</button>
-            <button type="button" data-days="120" class="active">6 月</button>
-            <button type="button" data-days="250">1 年</button>
-          </div>
-        </div>
-
-        <div class="chart-tags hidden" id="chart-tags"></div>
-
-        <div class="chart-signal hidden" id="chart-signal" aria-label="多指标共振信号">
-          <span class="signal-label">共振</span>
-          <span class="signal-badge" id="signal-badge">—</span>
-          <span class="signal-metric">评分 <b id="signal-score">—</b></span>
-          <span class="signal-metric">一致度 <b id="signal-alignment">—</b></span>
-          <span class="signal-metric">ATR% <b id="signal-atr">—</b></span>
-          <span class="signal-metric">止损 <b id="signal-stop">—</b></span>
-          <span class="muted small">仅指标展示，不构成择时依据</span>
-          <span class="signal-votes" id="signal-votes"></span>
-        </div>
-
-        <div class="chart-body">
-          <div id="chart" role="img" aria-label="日 K 线图"></div>
-          <div class="chart-overlay" id="chart-overlay">
-            <div class="chart-overlay-inner" id="chart-overlay-inner">
-              <span class="spinner" aria-hidden="true"></span>
-              <p id="chart-overlay-text">加载中…</p>
-              <button class="btn btn-small hidden" id="chart-retry" type="button">重试</button>
-            </div>
-          </div>
-        </div>
-
-        <p class="chart-foot">日 K · 红涨绿跌 · 滚轮或拖动缩放 · 点击右侧榜单可切换个股</p>
-      </section>
-
       <aside class="side">
         <section class="card movers-card" aria-label="涨跌幅榜">
           <div class="card-head">

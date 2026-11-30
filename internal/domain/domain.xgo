@@ -194,6 +194,68 @@ type SignalRank struct {
 	StopLoss  float64 `json:"stop_loss"`
 }
 
+// ScreenSnapshot 是待写入 screen 表的一条拐点分类结果。
+type ScreenSnapshot struct {
+	Code       string  `json:"code"`
+	TradeDate  string  `json:"trade_date"`
+	Kind       string  `json:"kind"`
+	Pass       bool    `json:"pass"`
+	Close      float64 `json:"close"`
+	Pos        float64 `json:"pos"`
+	Drawdown   float64 `json:"drawdown"`
+	VolRatio   float64 `json:"vol_ratio"`
+	VR         float64 `json:"vr"`
+	MaxJump    float64 `json:"max_jump"`
+	ATRPct     float64 `json:"atr_pct"`
+	AmpExpand  float64 `json:"amp_expand"`
+	LowerWick  float64 `json:"lower_wick"`
+	Disp       float64 `json:"disp"`
+	ObvEff     float64 `json:"obv_eff"`
+	ObvDiv     bool    `json:"obv_div"`
+	TurnedUp   bool    `json:"turned_up"`
+	HasOneWord bool    `json:"has_one_word"`
+	MA5Slope   float64 `json:"ma5_slope"`
+	MA20Slope  float64 `json:"ma20_slope"`
+	RankScore  float64 `json:"rank_score"`
+}
+
+// ScreenRank 是独立页面上的一条拐点分类结果。
+type ScreenRank struct {
+	Rank      int     `json:"rank"`
+	Code      string  `json:"code"`
+	Name      string  `json:"name"`
+	Symbol    string  `json:"symbol"`
+	Industry  string  `json:"industry"`
+	TradeDate string  `json:"trade_date"`
+	Kind      string  `json:"kind"`
+	Pass      bool    `json:"pass"`
+	TurnedUp  bool    `json:"turned_up"`
+	ObvDiv    bool    `json:"obv_div"`
+	Close     float64 `json:"close"`
+	Pos       float64 `json:"pos"`
+	VolRatio  float64 `json:"vol_ratio"`
+	AmpExpand float64 `json:"amp_expand"`
+	ObvEff    float64 `json:"obv_eff"`
+	MA5Slope  float64 `json:"ma5_slope"`
+	MA20Slope float64 `json:"ma20_slope"`
+	ATRPct    float64 `json:"atr_pct"`
+}
+
+// ScreenBucket 是按类型汇总的拐点分类计数。
+type ScreenBucket struct {
+	Kind   string `json:"kind"`
+	Total  int    `json:"total"`
+	Passed int    `json:"passed"`
+}
+
+// ScreenPage 是独立拐点分类页面所需的数据。
+type ScreenPage struct {
+	TradeDate string         `json:"trade_date"`
+	Total     int            `json:"total"`
+	Buckets   []ScreenBucket `json:"buckets"`
+	Items     []ScreenRank   `json:"items"`
+}
+
 // KlineSeries 是某只股票的日 K 序列及基础信息。
 type KlineSeries struct {
 	Code     string       `json:"code"`

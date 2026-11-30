@@ -17,3 +17,5 @@ require (
 	github.com/qiniu/x v1.16.3 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 )
+
+replace github.com/eomecon/flytrap => ../flytrap

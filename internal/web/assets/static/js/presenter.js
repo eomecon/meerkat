@@ -1,5 +1,6 @@
 import { MarketModel } from './model.js';
 import { DashboardView } from './view.js';
+import { klineModal } from './kline-modal.js';
 
 const FILTER_STORAGE_KEY = 'meerkat.filterMain';
 
@@ -31,11 +32,9 @@ export class DashboardPresenter {
       query: '',
       items: [],
       selected: null,
-      days: 120,
       moversTab: 'gainers',
       filterMain: loadFilterMain(),
       stocksSeq: 0,
-      chartSeq: 0,
       overviewSeq: 0,
       refreshing: false,
     };
@@ -44,27 +43,22 @@ export class DashboardPresenter {
       refresh: () => this.refreshAll(),
       moversTab: (tab) => this.setMoversTab(tab),
       filterMain: (enabled) => this.setFilterMain(enabled),
-      rangeDays: (days) => this.setDays(days),
       searchInput: (value) => this.onSearchInput(value),
       searchSubmit: (value) => this.onSearchSubmit(value),
       searchClear: () => this.onSearchClear(),
       prevPage: () => this.prevPage(),
       nextPage: () => this.nextPage(),
-      selectStock: (code, name, options) => this.selectStock(code, name, options),
+      selectStock: (code, name) => this.selectStock(code, name),
       retryStocks: () => this.loadStocks(),
-      retryKline: (code) => this.loadKline(code),
     });
   }
 
   init() {
-    if (!this.view.initChart()) {
-      this.view.setChartMessage('图表组件加载失败', '请刷新页面后重试', null);
-    }
     this.view.setFilterMain(this.state.filterMain);
     this.bindGlobalEvents();
 
     const match = location.hash.match(/^#(\d{6})$/);
-    if (match) this.selectStock(match[1], null, { noScroll: true });
+    if (match) this.selectStock(match[1], null);
 
     this.loadOverview();
     this.loadStocks();
@@ -73,7 +67,7 @@ export class DashboardPresenter {
   bindGlobalEvents() {
     window.addEventListener('hashchange', () => {
       const match = location.hash.match(/^#(\d{6})$/);
-      if (match) this.selectStock(match[1], null, { noScroll: true });
+      if (match) this.selectStock(match[1], null);
     });
 
     document.addEventListener('keydown', (event) => {
@@ -135,12 +129,6 @@ export class DashboardPresenter {
     this.state.page = 1;
     this.loadOverview();
     this.loadStocks();
-  }
-
-  setDays(days) {
-    if (!Number.isFinite(days) || days === this.state.days) return;
-    this.state.days = days;
-    if (this.state.selected) this.loadKline(this.state.selected);
   }
 
   onSearchInput(value) {
@@ -214,13 +202,6 @@ export class DashboardPresenter {
         filtered: this.state.filterMain,
       });
 
-      if (!this.state.selected) {
-        if (this.state.items.length) {
-          this.selectStock(this.state.items[0].code, this.state.items[0].name, { noScroll: true });
-        } else {
-          this.view.setChartMessage('暂无 K 线数据', '请先运行同步任务', null);
-        }
-      }
       return true;
     } catch (err) {
       if (seq !== this.state.stocksSeq) return false;
@@ -230,42 +211,18 @@ export class DashboardPresenter {
     }
   }
 
-  selectStock(code, name, options) {
-    const opts = options || {};
-    if (!/^\d{6}$/.test(String(code || ''))) return;
-    if (this.state.selected === code && !opts.force) {
-      this.view.updateSelectedRow(code);
-      return;
+  selectStock(code, name) {
+    const normalized = String(code || '');
+    if (!/^\d{6}$/.test(normalized)) return;
+
+    this.state.selected = normalized;
+    this.view.updateSelectedRow(normalized);
+
+    if (location.hash !== '#' + normalized) {
+      history.replaceState(null, '', '#' + normalized);
     }
 
-    this.state.selected = code;
-    this.view.updateSelectedRow(code);
-    this.view.showSelectedStock(code, name);
-
-    if (location.hash !== '#' + code) {
-      history.replaceState(null, '', '#' + code);
-    }
-
-    this.loadKline(code);
-
-    if (!opts.noScroll) this.view.scrollChartIntoView();
-  }
-
-  async loadKline(code) {
-    const seq = ++this.state.chartSeq;
-    this.view.setChartLoading('加载 K 线…');
-
-    try {
-      const data = await this.model.kline(code, this.state.days);
-      if (seq !== this.state.chartSeq) return false;
-      this.view.renderChart(data);
-      return true;
-    } catch (err) {
-      if (seq !== this.state.chartSeq) return false;
-      this.view.showChartError(err.message, code);
-      this.view.showToast('K 线加载失败：' + err.message, true);
-      return false;
-    }
+    klineModal.open(normalized, name);
   }
 
   async refreshAll() {
@@ -274,9 +231,8 @@ export class DashboardPresenter {
     this.view.setRefreshBusy(true);
 
     try {
-      const tasks = [this.loadOverview(), this.loadStocks()];
-      if (this.state.selected) tasks.push(this.loadKline(this.state.selected));
-      const results = await Promise.all(tasks);
+      const results = await Promise.all([this.loadOverview(), this.loadStocks()]);
+      klineModal.reloadIfOpen();
       if (results.every(Boolean)) this.view.showToast('数据已刷新');
     } finally {
       this.state.refreshing = false;

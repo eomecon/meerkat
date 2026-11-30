@@ -13,6 +13,7 @@ type MarketRepository interface {
 	Overview(ctx context.Context, filter domain.MarketFilter) (domain.Overview, error)
 	ListStocks(ctx context.Context, keyword string, page, pageSize int, filter domain.MarketFilter) (domain.StockPage, error)
 	Kline(ctx context.Context, code string, days int) (domain.KlineSeries, error)
+	Screen(ctx context.Context, kind string, turned bool, limit int) (domain.ScreenPage, error)
 }
 
 // Market 提供行情看板的应用服务。
@@ -57,6 +58,24 @@ func (m *Market) ListStocks(ctx context.Context, keyword string, page, pageSize 
 	}
 	if out.Items == nil {
 		out.Items = []domain.StockQuote{}
+	}
+	return out, nil
+}
+
+// Screen 返回拐点分类结果；kind 为空时返回全部类型。
+func (m *Market) Screen(ctx context.Context, kind string, turned bool, limit int) (domain.ScreenPage, error) {
+	if limit < 1 || limit > 2000 {
+		limit = 300
+	}
+	out, err := m.repo.Screen(ctx, strings.TrimSpace(kind), turned, limit)
+	if err != nil {
+		return out, err
+	}
+	if out.Items == nil {
+		out.Items = []domain.ScreenRank{}
+	}
+	if out.Buckets == nil {
+		out.Buckets = []domain.ScreenBucket{}
 	}
 	return out, nil
 }

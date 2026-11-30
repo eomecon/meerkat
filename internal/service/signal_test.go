@@ -13,6 +13,7 @@ import (
 type fakeSyncRepo struct {
 	bars    map[string][]domain.KlinePoint
 	signals []domain.SignalSnapshot
+	screens []domain.ScreenSnapshot
 }
 
 func (f *fakeSyncRepo) EnsureSchema(context.Context) error { return nil }
@@ -42,6 +43,15 @@ func (f *fakeSyncRepo) UpsertSignals(_ context.Context, items []domain.SignalSna
 	return nil
 }
 
+func (f *fakeSyncRepo) LoadStockNames(context.Context) (map[string]string, error) {
+	return map[string]string{}, nil
+}
+
+func (f *fakeSyncRepo) UpsertScreens(_ context.Context, items []domain.ScreenSnapshot) error {
+	f.screens = append(f.screens, items...)
+	return nil
+}
+
 func signalPoints(n int, start, step float64) []domain.KlinePoint {
 	day := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	points := make([]domain.KlinePoint, 0, n)
@@ -66,11 +76,18 @@ func TestRefreshSignals(t *testing.T) {
 	}}
 	syncSvc := NewSync(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), time.UTC)
 
-	if got := syncSvc.refreshSignals(context.Background()); got != 2 {
-		t.Fatalf("refreshSignals = %d, want 2", got)
+	signals, screens := syncSvc.refreshDerived(context.Background())
+	if signals != 2 {
+		t.Fatalf("refreshDerived signals = %d, want 2", signals)
+	}
+	if screens != 1 {
+		t.Fatalf("refreshDerived screens = %d, want 1", screens)
 	}
 	if len(repo.signals) != 2 {
 		t.Fatalf("upserted %d signals, want 2", len(repo.signals))
+	}
+	if len(repo.screens) != 1 || repo.screens[0].Code != "600000" {
+		t.Fatalf("unexpected screens: %+v", repo.screens)
 	}
 
 	byCode := make(map[string]domain.SignalSnapshot, len(repo.signals))
@@ -100,10 +117,11 @@ func TestRefreshSignals(t *testing.T) {
 func TestRefreshSignalsEmpty(t *testing.T) {
 	repo := &fakeSyncRepo{}
 	syncSvc := NewSync(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), time.UTC)
-	if got := syncSvc.refreshSignals(context.Background()); got != 0 {
-		t.Fatalf("refreshSignals = %d, want 0", got)
+	signals, screens := syncSvc.refreshDerived(context.Background())
+	if signals != 0 || screens != 0 {
+		t.Fatalf("refreshDerived = (%d, %d), want (0, 0)", signals, screens)
 	}
-	if len(repo.signals) != 0 {
-		t.Fatalf("upserted %d signals, want 0", len(repo.signals))
+	if len(repo.signals) != 0 || len(repo.screens) != 0 {
+		t.Fatalf("upserted %d signals / %d screens, want 0", len(repo.signals), len(repo.screens))
 	}
 }

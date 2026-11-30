@@ -23,13 +23,18 @@ type fakeStore struct {
 	pageErr     error
 	series      domain.KlineSeries
 	klineErr    error
+	screen      domain.ScreenPage
+	screenErr   error
 
-	gotKeyword  string
-	gotPage     int
-	gotPageSize int
-	gotFilter   domain.MarketFilter
-	gotCode     string
-	gotDays     int
+	gotKeyword     string
+	gotPage        int
+	gotPageSize    int
+	gotFilter      domain.MarketFilter
+	gotCode        string
+	gotDays        int
+	gotScreenKind  string
+	gotScreenLimit int
+	gotScreenTurn  bool
 }
 
 func (f *fakeStore) Overview(_ context.Context, filter domain.MarketFilter) (domain.Overview, error) {
@@ -49,6 +54,13 @@ func (f *fakeStore) Kline(_ context.Context, code string, days int) (domain.Klin
 	f.gotCode = code
 	f.gotDays = days
 	return f.series, f.klineErr
+}
+
+func (f *fakeStore) Screen(_ context.Context, kind string, turned bool, limit int) (domain.ScreenPage, error) {
+	f.gotScreenKind = kind
+	f.gotScreenTurn = turned
+	f.gotScreenLimit = limit
+	return f.screen, f.screenErr
 }
 
 func newTestServer(t *testing.T, market MarketService) *Server {
@@ -489,7 +501,7 @@ func TestHealthAndStatic(t *testing.T) {
 		t.Fatalf("index Content-Type = %q", ct)
 	}
 	index := rec.Body.String()
-	for _, want := range []string{"Meerkat", "/app.js", "/style.css", "/vendor/echarts.min.js"} {
+	for _, want := range []string{"Meerkat", "/app.js", "/style.css", "/vendor/echarts.min.js", "/screen.html"} {
 		if !strings.Contains(index, want) {
 			t.Fatalf("index missing %q", want)
 		}
@@ -497,12 +509,81 @@ func TestHealthAndStatic(t *testing.T) {
 
 	for _, asset := range []string{
 		"/style.css", "/app.js", "/favicon.svg", "/vendor/echarts.min.js",
-		"/js/api.js", "/js/model.js", "/js/view.js", "/js/presenter.js",
+		"/js/api.js", "/js/model.js", "/js/view.js", "/js/presenter.js", "/js/kline-modal.js",
+		"/screen.html", "/js/screen.js",
 	} {
 		rec = doRequest(t, server, http.MethodGet, asset)
 		if rec.Code != http.StatusOK {
 			t.Fatalf("%s status = %d", asset, rec.Code)
 		}
+	}
+}
+
+func TestScreenEndpoint(t *testing.T) {
+	st := &fakeStore{screen: domain.ScreenPage{
+		TradeDate: "2026-11-27",
+		Total:     2,
+		Buckets:   []domain.ScreenBucket{{Kind: "absorb", Total: 2, Passed: 1}},
+		Items: []domain.ScreenRank{{
+			Rank: 1, Code: "600000", Name: "浦发银行", Symbol: "sh600000", Industry: "银行",
+			TradeDate: "2026-11-27", Kind: "absorb", Pass: true, TurnedUp: true, ObvDiv: false, Close: 10.55, Pos: 0.2,
+			VolRatio: 0.9, ATRPct: 2.1, AmpExpand: 1.1, ObvEff: 0.55, MA5Slope: 0.12, MA20Slope: 0.05,
+		}},
+	}}
+	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/screen?kind=absorb&limit=50&turned=1")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if st.gotScreenKind != "absorb" || st.gotScreenLimit != 50 || !st.gotScreenTurn {
+		t.Fatalf("store args = %q %d %v", st.gotScreenKind, st.gotScreenLimit, st.gotScreenTurn)
+	}
+
+	var body domain.ScreenPage
+	decodeJSON(t, rec, &body)
+	if body.TradeDate != "2026-11-27" || body.Total != 2 || len(body.Buckets) != 1 {
+		t.Fatalf("unexpected page: %+v", body)
+	}
+	if len(body.Items) != 1 || body.Items[0].Code != "600000" || !body.Items[0].Pass || !body.Items[0].TurnedUp {
+		t.Fatalf("unexpected items: %+v", body.Items)
+	}
+}
+
+func TestScreenDefaultsAndEmptyLists(t *testing.T) {
+	st := &fakeStore{}
+	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/screen")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if st.gotScreenKind != "" || st.gotScreenLimit != 300 || st.gotScreenTurn {
+		t.Fatalf("store args = %q %d %v", st.gotScreenKind, st.gotScreenLimit, st.gotScreenTurn)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`"buckets":[]`, `"items":[]`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("body missing %s: %s", want, body)
+		}
+	}
+}
+
+func TestScreenValidation(t *testing.T) {
+	cases := []string{
+		"/api/screen?limit=0",
+		"/api/screen?limit=2001",
+		"/api/screen?turned=yes",
+		"/api/screen?kind=" + url.QueryEscape(strings.Repeat("类", 33)),
+	}
+	for _, target := range cases {
+		t.Run(target, func(t *testing.T) {
+			st := &fakeStore{}
+			rec := doRequest(t, newTestServer(t, st), http.MethodGet, target)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			if st.gotScreenLimit != 0 || st.gotScreenKind != "" {
+				t.Fatal("store should not be called")
+			}
+		})
 	}
 }
 

@@ -48,6 +48,7 @@ type Summary struct {
 	Bars       int
 	Classified int
 	Signals    int
+	Screens    int
 	Duration   time.Duration
 }
 
@@ -68,7 +69,9 @@ type SyncRepository interface {
 	UpsertBars(ctx context.Context, code string, rows []domain.KlineRow, state domain.SyncState) error
 	SaveState(ctx context.Context, state domain.SyncState) error
 	LoadSignalBars(ctx context.Context, days int) (map[string][]domain.KlinePoint, error)
+	LoadStockNames(ctx context.Context) (map[string]string, error)
 	UpsertSignals(ctx context.Context, items []domain.SignalSnapshot) error
+	UpsertScreens(ctx context.Context, items []domain.ScreenSnapshot) error
 }
 
 // Sync 编排股票列表刷新、日 K 拉取、增量计算与幂等写入。
@@ -207,7 +210,7 @@ func (s *Sync) Run(ctx context.Context, opts Options) (Summary, error) {
 	}
 
 	if ctx.Err() == nil && len(opts.Codes) == 0 && opts.Limit == 0 {
-		sum.Signals = s.refreshSignals(ctx)
+		sum.Signals, sum.Screens = s.refreshDerived(ctx)
 	}
 
 	sum.Duration = time.Since(started)
@@ -242,52 +245,77 @@ func (s *Sync) refreshClassifications(ctx context.Context, stocks []domain.Stock
 	return len(classified)
 }
 
-// refreshSignals 基于入库后的全市场最近 K 线重算共振信号；失败时保留已有信号，不影响日 K 同步。
-func (s *Sync) refreshSignals(ctx context.Context) int {
-	s.logger.Info("刷新共振信号")
+// RefreshDerived 基于已入库的 K 线重算共振信号与拐点分类。
+func (s *Sync) RefreshDerived(ctx context.Context) (int, int) {
+	return s.refreshDerived(ctx)
+}
+
+// refreshDerived 基于入库后的全市场最近 K 线重算共振信号与拐点分类；
+// 失败时保留已有结果，不影响日 K 同步。
+func (s *Sync) refreshDerived(ctx context.Context) (int, int) {
+	s.logger.Info("刷新共振信号与拐点分类")
 	series, err := s.repo.LoadSignalBars(ctx, analysis.SignalWindow)
 	if err != nil {
-		s.logger.Warn("读取信号 K 线失败，保留已有信号", "err", err)
-		return 0
+		s.logger.Warn("读取信号 K 线失败，保留已有结果", "err", err)
+		return 0, 0
 	}
 	if len(series) == 0 {
-		s.logger.Warn("没有可用于计算共振信号的 K 线")
-		return 0
+		s.logger.Warn("没有可用于计算的 K 线")
+		return 0, 0
 	}
 
-	items := make([]domain.SignalSnapshot, 0, len(series))
+	names, err := s.repo.LoadStockNames(ctx)
+	if err != nil {
+		s.logger.Warn("读取股票名称失败，按空名称处理", "err", err)
+		names = map[string]string{}
+	}
+
+	signals := make([]domain.SignalSnapshot, 0, len(series))
+	screens := make([]domain.ScreenSnapshot, 0, len(series))
 	for code, bars := range series {
 		if len(bars) == 0 {
 			continue
 		}
-		signal := analysis.Resonance(bars)
-		if signal == nil {
-			continue
+		if signal := analysis.Resonance(bars); signal != nil {
+			signals = append(signals, domain.SignalSnapshot{
+				Code:      code,
+				TradeDate: bars[len(bars)-1].Date,
+				Direction: signal.Direction,
+				Score:     signal.Score,
+				Alignment: signal.Alignment,
+				Ready:     signal.Ready,
+				Filtered:  signal.Filtered,
+				Close:     signal.Close,
+				ATR:       signal.ATR,
+				ATRPct:    signal.ATRPct,
+				StopLoss:  signal.StopLoss,
+			})
 		}
-		items = append(items, domain.SignalSnapshot{
-			Code:      code,
-			TradeDate: bars[len(bars)-1].Date,
-			Direction: signal.Direction,
-			Score:     signal.Score,
-			Alignment: signal.Alignment,
-			Ready:     signal.Ready,
-			Filtered:  signal.Filtered,
-			Close:     signal.Close,
-			ATR:       signal.ATR,
-			ATRPct:    signal.ATRPct,
-			StopLoss:  signal.StopLoss,
-		})
+		if snap := analysis.Screen(bars, code, names[code]); snap != nil {
+			screens = append(screens, *snap)
+		}
 	}
-	if len(items) == 0 {
-		s.logger.Warn("没有生成有效的共振信号")
-		return 0
+
+	signalCount := 0
+	if len(signals) > 0 {
+		if err := s.repo.UpsertSignals(ctx, signals); err != nil {
+			s.logger.Warn("共振信号写入失败，保留已有信号", "err", err)
+		} else {
+			signalCount = len(signals)
+			s.logger.Info("共振信号已更新", "count", signalCount)
+		}
 	}
-	if err := s.repo.UpsertSignals(ctx, items); err != nil {
-		s.logger.Warn("共振信号写入失败，保留已有信号", "err", err)
-		return 0
+
+	screenCount := 0
+	if len(screens) > 0 {
+		if err := s.repo.UpsertScreens(ctx, screens); err != nil {
+			s.logger.Warn("拐点分类写入失败，保留已有结果", "err", err)
+		} else {
+			screenCount = len(screens)
+			s.logger.Info("拐点分类已更新", "count", screenCount)
+		}
 	}
-	s.logger.Info("共振信号已更新", "count", len(items))
-	return len(items)
+	return signalCount, screenCount
 }
 
 func applyClassifications(stocks []domain.Stock, items []domain.StockClassification) []domain.Stock {

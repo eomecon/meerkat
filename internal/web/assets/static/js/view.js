@@ -8,7 +8,7 @@ const MA_PERIODS = [5, 10, 20, 60];
 const UP_COLOR = '#f6465d';
 const DOWN_COLOR = '#0ecb81';
 const FLAT_COLOR = '#8b98ab';
-const SIGNAL_LABELS = { buy: '买入', sell: '卖出', neutral: '中性' };
+export const SIGNAL_LABELS = { buy: '买入', sell: '卖出', neutral: '中性' };
 
 const intFormatter = new Intl.NumberFormat('zh-CN');
 
@@ -16,21 +16,21 @@ function fmtInt(value) {
   return Number.isFinite(value) ? intFormatter.format(Math.round(value)) : '—';
 }
 
-function fmtPrice(value) {
+export function fmtPrice(value) {
   return Number.isFinite(value) ? value.toFixed(2) : '—';
 }
 
-function fmtSigned(value) {
+export function fmtSigned(value) {
   if (!Number.isFinite(value)) return '—';
   return (value > 0 ? '+' : '') + value.toFixed(2);
 }
 
-function fmtPct(value) {
+export function fmtPct(value) {
   if (!Number.isFinite(value)) return '—';
   return (value > 0 ? '+' : '') + value.toFixed(2) + '%';
 }
 
-function fmtCompact(value) {
+export function fmtCompact(value) {
   if (!Number.isFinite(value)) return '—';
   const abs = Math.abs(value);
   if (abs >= 1e8) return (value / 1e8).toFixed(2) + ' 亿';
@@ -52,14 +52,14 @@ function fmtDateTime(raw) {
   return m[2] + '-' + m[3] + ' ' + m[4] + ':' + m[5];
 }
 
-function dirClass(value) {
+export function dirClass(value) {
   if (!Number.isFinite(value)) return 'flat';
   if (value > 0) return 'up';
   if (value < 0) return 'down';
   return 'flat';
 }
 
-function marketLabel(market) {
+export function marketLabel(market) {
   const value = String(market || '').toLowerCase();
   if (value === 'sh') return 'SH';
   if (value === 'sz') return 'SZ';
@@ -67,7 +67,7 @@ function marketLabel(market) {
   return value ? value.toUpperCase().slice(0, 2) : '';
 }
 
-function escapeHtml(value) {
+export function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, (ch) => ({
     '&': '&amp;',
     '<': '&lt;',
@@ -95,7 +95,7 @@ function movingAverage(values, period) {
   return out;
 }
 
-function buildChartOption(items) {
+export function buildChartOption(items) {
   const dates = items.map((p) => p.date);
   const ohlc = items.map((p) => [p.open, p.close, p.low, p.high]);
   const closes = items.map((p) => p.close);
@@ -323,28 +323,6 @@ export class DashboardView {
       bFlat: $('b-flat'),
       bDown: $('b-down'),
 
-      chartCard: $('chart-card'),
-      chartName: $('chart-name'),
-      chartCode: $('chart-code'),
-      chartMarket: $('chart-market'),
-      chartDate: $('chart-date'),
-      chartClose: $('chart-close'),
-      chartChange: $('chart-change'),
-      chartTags: $('chart-tags'),
-      chartSignal: $('chart-signal'),
-      signalBadge: $('signal-badge'),
-      signalScore: $('signal-score'),
-      signalAlignment: $('signal-alignment'),
-      signalAtr: $('signal-atr'),
-      signalStop: $('signal-stop'),
-      signalVotes: $('signal-votes'),
-      rangeTabs: $('range-tabs'),
-      chartEl: $('chart'),
-      chartOverlay: $('chart-overlay'),
-      chartOverlayInner: $('chart-overlay-inner'),
-      chartOverlayText: $('chart-overlay-text'),
-      chartRetry: $('chart-retry'),
-
       moversTabs: $('movers-tabs'),
       moversList: $('movers-list'),
 
@@ -373,8 +351,6 @@ export class DashboardView {
 
       toast: $('toast'),
     };
-    this.dom.chartSpinner = this.dom.chartOverlayInner.querySelector('.spinner');
-    this.chart = null;
     this.toastTimer = 0;
 
     this.bindEvents();
@@ -408,15 +384,6 @@ export class DashboardView {
         tab.setAttribute('aria-selected', String(active));
       }
       this.emit('moversTab', btn.dataset.tab);
-    });
-
-    d.rangeTabs.addEventListener('click', (event) => {
-      const btn = event.target.closest('button[data-days]');
-      if (!btn) return;
-      for (const tab of d.rangeTabs.querySelectorAll('button')) {
-        tab.classList.toggle('active', tab === btn);
-      }
-      this.emit('rangeDays', Number(btn.dataset.days));
     });
 
     d.searchInput.addEventListener('input', () => {
@@ -830,212 +797,6 @@ export class DashboardView {
         }
       }
     }
-  }
-
-  initChart() {
-    if (!window.echarts) return false;
-    this.chart = window.echarts.init(this.dom.chartEl, null, { renderer: 'canvas' });
-    this.chart.setOption({
-      backgroundColor: 'transparent',
-      title: { text: '', show: false },
-    });
-    if (typeof ResizeObserver === 'function') {
-      const observer = new ResizeObserver(() => {
-        if (this.chart) this.chart.resize();
-      });
-      observer.observe(this.dom.chartEl);
-    } else {
-      window.addEventListener('resize', () => {
-        if (this.chart) this.chart.resize();
-      });
-    }
-    return true;
-  }
-
-  showSelectedStock(code, name) {
-    if (name) this.dom.chartName.textContent = name;
-    this.dom.chartCode.textContent = code;
-    this.dom.chartCode.classList.remove('hidden');
-    this.renderChartTags(null);
-    this.renderChartSignal(null);
-  }
-
-  renderChartTags(data) {
-    const wrap = this.dom.chartTags;
-    wrap.replaceChildren();
-    if (!data) {
-      wrap.classList.add('hidden');
-      return;
-    }
-
-    const tags = [];
-    if (data.industry) tags.push(['tag-industry', data.industry]);
-    if (data.region) tags.push(['tag-region', data.region]);
-    const concepts = Array.isArray(data.concepts) ? data.concepts : [];
-    const shown = concepts.slice(0, 10);
-    for (const concept of shown) tags.push(['tag-concept', concept]);
-    if (!tags.length) {
-      wrap.classList.add('hidden');
-      return;
-    }
-
-    for (const [kind, text] of tags) {
-      const tag = el('span', 'tag ' + kind, text);
-      tag.title = text;
-      wrap.append(tag);
-    }
-    if (concepts.length > shown.length) {
-      const more = el('span', 'tag tag-more', '+' + (concepts.length - shown.length));
-      more.title = concepts.slice(shown.length).join('、');
-      wrap.append(more);
-    }
-    wrap.classList.remove('hidden');
-  }
-
-  renderChartSignal(signal) {
-    const d = this.dom;
-    d.signalVotes.replaceChildren();
-    if (!signal) {
-      d.chartSignal.classList.add('hidden');
-      return;
-    }
-    d.chartSignal.classList.remove('hidden');
-
-    const ready = signal.ready === true;
-    const badge = d.signalBadge;
-    if (!ready) {
-      badge.textContent = '预热中';
-      badge.className = 'signal-badge is-warmup';
-      badge.title = '指标预热中，至少需要 34 根 K 线';
-    } else if (signal.filtered) {
-      badge.textContent = '过滤';
-      badge.className = 'signal-badge is-neutral';
-      badge.title = 'ATR 低于波动阈值，方向已过滤为中性';
-    } else {
-      const direction = signal.direction === 'buy' || signal.direction === 'sell' ? signal.direction : 'neutral';
-      badge.textContent = { buy: '买入', sell: '卖出', neutral: '中性' }[direction];
-      badge.className = 'signal-badge is-' + direction;
-      badge.title = 'flytrap 多指标共振信号';
-    }
-
-    const score = Number(signal.score);
-    const alignment = Number(signal.alignment);
-    const atrPct = Number(signal.atr_pct);
-    const stopLoss = Number(signal.stop_loss);
-    d.signalScore.textContent = ready ? fmtSigned(score) : '—';
-    d.signalScore.className = ready ? dirClass(score) : '';
-    d.signalAlignment.textContent = ready && Number.isFinite(alignment) ? Math.round(alignment * 100) + '%' : '—';
-    d.signalAtr.textContent = ready && Number.isFinite(atrPct) ? atrPct.toFixed(2) + '%' : '—';
-    d.signalStop.textContent = ready && stopLoss > 0 ? fmtPrice(stopLoss) : '—';
-
-    if (!ready || !Array.isArray(signal.votes)) return;
-    for (const vote of signal.votes) {
-      if (!vote || !vote.indicator) continue;
-      const value = Number(vote.score);
-      const text = Number.isFinite(value) ? (value > 0 ? '+' : '') + value.toFixed(2) : '—';
-      const pill = el('span', 'signal-vote ' + dirClass(value), vote.indicator + ' ' + text);
-      pill.title = '权重 ' + Number(vote.weight);
-      d.signalVotes.append(pill);
-    }
-  }
-
-  scrollChartIntoView() {
-    if (window.matchMedia('(max-width: 900px)').matches) {
-      this.dom.chartCard.scrollIntoView({ behavior: 'smooth', block: 'start' });
-    }
-  }
-
-  setChartLoading(text) {
-    const d = this.dom;
-    d.chartOverlay.classList.remove('hidden', 'is-message');
-    d.chartSpinner.classList.remove('hidden');
-    d.chartOverlayText.textContent = text;
-    d.chartRetry.classList.add('hidden');
-    d.chartRetry.onclick = null;
-  }
-
-  setChartMessage(title, detail, onRetry) {
-    const d = this.dom;
-    d.chartOverlay.classList.remove('hidden');
-    d.chartOverlay.classList.add('is-message');
-    d.chartSpinner.classList.add('hidden');
-    d.chartOverlayText.textContent = detail ? title + '：' + detail : title;
-    if (typeof onRetry === 'function') {
-      d.chartRetry.classList.remove('hidden');
-      d.chartRetry.onclick = onRetry;
-    } else {
-      d.chartRetry.classList.add('hidden');
-      d.chartRetry.onclick = null;
-    }
-  }
-
-  hideChartOverlay() {
-    this.dom.chartOverlay.classList.add('hidden');
-  }
-
-  showChartError(message, retryCode) {
-    const d = this.dom;
-    d.chartClose.textContent = '—';
-    d.chartChange.textContent = '';
-    d.chartDate.textContent = '';
-    this.renderChartTags(null);
-    this.renderChartSignal(null);
-    const onRetry = retryCode ? () => this.emit('retryKline', retryCode) : null;
-    this.setChartMessage('K 线加载失败', message, onRetry);
-  }
-
-  renderChart(data) {
-    const d = this.dom;
-    const items = Array.isArray(data.items) ? data.items : [];
-
-    d.chartName.textContent = data.name || data.code || '—';
-    d.chartCode.textContent = data.code || '--';
-    d.chartCode.classList.remove('hidden');
-    const market = marketLabel(data.market);
-    if (market) {
-      d.chartMarket.textContent = market;
-      d.chartMarket.classList.remove('hidden');
-    } else {
-      d.chartMarket.classList.add('hidden');
-    }
-    this.renderChartTags(data);
-    this.renderChartSignal(data.signal);
-
-    const last = items[items.length - 1];
-    if (!last) {
-      d.chartDate.textContent = '';
-      d.chartClose.textContent = '—';
-      d.chartClose.className = 'quote-price';
-      d.chartChange.textContent = '';
-      d.chartChange.className = 'quote-change';
-      if (this.chart) this.chart.clear();
-      const onRetry = data.code ? () => this.emit('retryKline', data.code) : null;
-      this.setChartMessage('暂无 K 线数据', '该股票尚未同步日 K 数据', onRetry);
-      return;
-    }
-
-    d.chartDate.textContent = '数据截至 ' + last.date;
-    d.chartClose.textContent = fmtPrice(last.close);
-    const trendClass = dirClass(last.pct_change != null ? last.pct_change : last.change);
-    d.chartClose.className = 'quote-price ' + trendClass;
-
-    const parts = [];
-    if (last.change != null) parts.push(fmtSigned(last.change));
-    if (last.pct_change != null) parts.push(fmtPct(last.pct_change));
-    d.chartChange.textContent = parts.join('  ') || '—';
-    d.chartChange.className = 'quote-change ' + trendClass;
-
-    if (!this.chart && !this.initChart()) {
-      const onRetry = data.code ? () => this.emit('retryKline', data.code) : null;
-      this.setChartMessage('图表组件加载失败', '请刷新页面后重试', onRetry);
-      return;
-    }
-
-    this.chart.setOption(buildChartOption(items), true);
-    requestAnimationFrame(() => {
-      if (this.chart) this.chart.resize();
-    });
-    this.hideChartOverlay();
   }
 
   showBanner(message, mode, retryable) {

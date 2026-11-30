@@ -5,19 +5,15 @@ import (
 
 	"github.com/eomecon/flytrap/market"
 	"github.com/eomecon/flytrap/resonance"
+	screener "github.com/eomecon/flytrap/screen"
 
 	"github.com/eomecon/meerkat/internal/domain"
 )
 
-// SignalWindow 是共振信号使用的最大 K 线数量，保证切换图表周期时信号口径一致。
+// SignalWindow 是共振与拐点信号使用的最大 K 线数量，保证切换图表周期时信号口径一致。
 const SignalWindow = 120
 
-// Resonance 将日 K 序列转换为 flytrap 输入并计算最新一根 K 线的共振信号。
-func Resonance(items []domain.KlinePoint) *domain.Signal {
-	if len(items) == 0 {
-		return nil
-	}
-
+func candlesFrom(items []domain.KlinePoint) []market.Candle {
 	candles := make([]market.Candle, 0, len(items))
 	for _, item := range items {
 		ts, _ := time.Parse("2006-01-02", item.Date)
@@ -30,8 +26,16 @@ func Resonance(items []domain.KlinePoint) *domain.Signal {
 			Volume: float64(item.Volume),
 		})
 	}
+	return candles
+}
 
-	r, ok := resonance.Latest(candles, resonance.DefaultConfig())
+// Resonance 将日 K 序列转换为 flytrap 输入并计算最新一根 K 线的共振信号。
+func Resonance(items []domain.KlinePoint) *domain.Signal {
+	if len(items) == 0 {
+		return nil
+	}
+
+	r, ok := resonance.Latest(candlesFrom(items), resonance.DefaultConfig())
 	if !ok {
 		return nil
 	}
@@ -57,5 +61,42 @@ func Resonance(items []domain.KlinePoint) *domain.Signal {
 		ATRPct:    r.ATRPct,
 		StopLoss:  r.StopLoss,
 		Votes:     votes,
+	}
+}
+
+// Screen 调用 flytrap 的拐点分类算法，返回最新一根 K 线的分类结果。
+func Screen(items []domain.KlinePoint, code, name string) *domain.ScreenSnapshot {
+	if len(items) == 0 {
+		return nil
+	}
+
+	result, ok := screener.Evaluate(candlesFrom(items), code, name, screener.DefaultConfig())
+	if !ok || !result.Ready {
+		return nil
+	}
+
+	f := result.Features
+	return &domain.ScreenSnapshot{
+		Code:       code,
+		TradeDate:  items[len(items)-1].Date,
+		Kind:       result.Kind.String(),
+		Pass:       result.Pass,
+		Close:      f.Close,
+		Pos:        f.Pos,
+		Drawdown:   f.Drawdown,
+		VolRatio:   f.VolRatio,
+		VR:         f.VR,
+		MaxJump:    f.MaxJump,
+		ATRPct:     f.ATRPct,
+		AmpExpand:  f.AmpExpand,
+		LowerWick:  f.LowerWick,
+		Disp:       f.Disp,
+		ObvEff:     f.ObvEff,
+		ObvDiv:     f.ObvDiv,
+		TurnedUp:   f.TurnedUp,
+		HasOneWord: f.HasOneWord,
+		MA5Slope:   f.MA5Slope,
+		MA20Slope:  f.MA20Slope,
+		RankScore:  screener.RankScore(result),
 	}
 }

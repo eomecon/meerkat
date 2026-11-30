@@ -35,6 +35,7 @@ type MarketService interface {
 	Overview(ctx context.Context, filter domain.MarketFilter) (domain.Overview, error)
 	ListStocks(ctx context.Context, keyword string, page, pageSize int, filter domain.MarketFilter) (domain.StockPage, error)
 	Kline(ctx context.Context, code string, days int) (domain.KlineSeries, error)
+	Screen(ctx context.Context, kind string, turned bool, limit int) (domain.ScreenPage, error)
 }
 
 // Server 使用 yap 引擎提供行情 API 和静态页面。
@@ -68,6 +69,7 @@ func New(market MarketService, logger *slog.Logger, loc *time.Location) (*Server
 	app.Get("/api/overview", s.handleOverview)
 	app.Get("/api/stocks", s.handleStocks)
 	app.Get("/api/kline", s.handleKline)
+	app.Get("/api/screen", s.handleScreen)
 	app.Handle("/api/", func(ctx *yap.Context) {
 		writeError(ctx, http.StatusNotFound, "接口不存在")
 	})
@@ -244,6 +246,41 @@ func (s *Server) handleKline(ctx *yap.Context) {
 	ctx.JSON(http.StatusOK, data)
 }
 
+func (s *Server) handleScreen(ctx *yap.Context) {
+	kind := strings.TrimSpace(ctx.Param("kind"))
+	if utf8.RuneCountInString(kind) > 32 {
+		writeError(ctx, http.StatusBadRequest, "kind 不能超过 32 个字符")
+		return
+	}
+	limit, err := intParam(ctx, "limit", 300, 1, 2000)
+	if err != nil {
+		writeError(ctx, http.StatusBadRequest, err.Error())
+		return
+	}
+	turned, ok := boolParam(ctx, "turned")
+	if !ok {
+		writeError(ctx, http.StatusBadRequest, "turned 只支持 1 或 0")
+		return
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx.Context(), 12*time.Second)
+	defer cancel()
+
+	data, err := s.market.Screen(reqCtx, kind, turned, limit)
+	if err != nil {
+		s.log.Error("查询拐点分类失败", "err", err, "kind", kind)
+		writeError(ctx, http.StatusInternalServerError, "查询拐点分类失败")
+		return
+	}
+	if data.Items == nil {
+		data.Items = []domain.ScreenRank{}
+	}
+	if data.Buckets == nil {
+		data.Buckets = []domain.ScreenBucket{}
+	}
+	ctx.JSON(http.StatusOK, data)
+}
+
 func parseMarketFilter(ctx *yap.Context) (domain.MarketFilter, bool) {
 	switch strings.TrimSpace(ctx.Param("filter")) {
 	case "", "all":
@@ -293,6 +330,17 @@ func intParam(ctx *yap.Context, name string, def, min, max int) (int, error) {
 		return 0, fmt.Errorf("%s 必须是 %d..%d 之间的整数", name, min, max)
 	}
 	return v, nil
+}
+
+func boolParam(ctx *yap.Context, name string) (bool, bool) {
+	switch strings.ToLower(strings.TrimSpace(ctx.Param(name))) {
+	case "", "0", "false":
+		return false, true
+	case "1", "true":
+		return true, true
+	default:
+		return false, false
+	}
 }
 
 func securityHeaders(next http.Handler) http.Handler {

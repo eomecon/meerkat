@@ -80,3 +80,31 @@ func TestResonanceDowntrend(t *testing.T) {
 		t.Fatalf("sell stop loss should be above close: %+v", got)
 	}
 }
+
+func TestScreenUptrend(t *testing.T) {
+	got := Screen(testPoints(120, 10, 0.1), "600000", "浦发银行")
+	if got == nil {
+		t.Fatal("expected a screen snapshot for 120 bars")
+	}
+	if got.Code != "600000" || got.TradeDate != "2026-04-30" {
+		t.Fatalf("unexpected identity: %+v", got)
+	}
+	if got.Kind == "" {
+		t.Fatalf("kind should be set: %+v", got)
+	}
+	if got.Close <= 0 || got.Pos < 0 || got.Pos > 1 || got.ATRPct <= 0 {
+		t.Fatalf("unexpected features: %+v", got)
+	}
+	if got.MA5Slope <= 0 || got.MA20Slope <= 0 {
+		t.Fatalf("linear uptrend slopes should be positive: %+v", got)
+	}
+	if got.RankScore <= 0 {
+		t.Fatalf("rank score should be positive: %+v", got)
+	}
+}
+
+func TestScreenShortSeries(t *testing.T) {
+	if got := Screen(testPoints(20, 10, 0.1), "000001", ""); got != nil {
+		t.Fatalf("20 bars should not produce a snapshot: %+v", got)
+	}
+}
