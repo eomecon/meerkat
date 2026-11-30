@@ -4,7 +4,7 @@ import { klineModal } from './kline-modal.js';
 
 const FILTER_STORAGE_KEY = 'meerkat.filterMain';
 const LIST_TAB_STORAGE_KEY = 'meerkat.listTab';
-const LIST_TABS = ['stocks', 'movers', 'ranking', 'screen'];
+const LIST_TABS = ['stocks', 'movers', 'billboard', 'ranking', 'screen'];
 const SCREEN_LIMIT = 300;
 
 function loadFilterMain() {
@@ -57,9 +57,12 @@ export class DashboardPresenter {
       screenKind: '',
       screenTurned: false,
       screenLoaded: false,
+      billboardNorth: false,
+      billboardLoaded: false,
       stocksSeq: 0,
       overviewSeq: 0,
       screenSeq: 0,
+      billboardSeq: 0,
       refreshing: false,
     };
     this.searchTimer = 0;
@@ -70,6 +73,8 @@ export class DashboardPresenter {
       screenKind: (kind) => this.setScreenKind(kind),
       screenTurned: (turned) => this.setScreenTurned(turned),
       retryScreen: () => this.loadScreen(),
+      billboardNorth: (northOnly) => this.setBillboardNorth(northOnly),
+      retryBillboard: () => this.loadBillboard(),
       searchInput: (value) => this.onSearchInput(value),
       searchSubmit: (value) => this.onSearchSubmit(value),
       searchClear: () => this.onSearchClear(),
@@ -83,6 +88,7 @@ export class DashboardPresenter {
   init() {
     this.view.setFilterMain(this.state.filterMain);
     this.view.setListTab(this.state.listTab);
+    this.view.setBillboardNorth(this.state.billboardNorth);
     this.bindGlobalEvents();
 
     const match = location.hash.match(/^#(\d{6})$/);
@@ -91,6 +97,7 @@ export class DashboardPresenter {
     this.loadOverview();
     this.loadStocks();
     if (this.state.listTab === 'screen') this.loadScreen();
+    if (this.state.listTab === 'billboard') this.loadBillboard();
   }
 
   bindGlobalEvents() {
@@ -152,6 +159,9 @@ export class DashboardPresenter {
     if (this.state.screenLoaded || this.state.listTab === 'screen') {
       this.loadScreen({ silent: true });
     }
+    if (this.state.billboardLoaded || this.state.listTab === 'billboard') {
+      this.loadBillboard({ silent: true });
+    }
   }
 
   setListTab(tab) {
@@ -160,6 +170,7 @@ export class DashboardPresenter {
     saveListTab(tab);
     this.view.setListTab(tab);
     if (tab === 'screen' && !this.state.screenLoaded) this.loadScreen();
+    if (tab === 'billboard' && !this.state.billboardLoaded) this.loadBillboard();
   }
 
   setScreenKind(kind) {
@@ -200,6 +211,36 @@ export class DashboardPresenter {
       if (seq !== this.state.screenSeq) return false;
       this.view.renderScreenError(err.message);
       if (!silent) this.view.showToast('拐点分类加载失败：' + err.message, true);
+      return false;
+    }
+  }
+
+  setBillboardNorth(northOnly) {
+    const value = Boolean(northOnly);
+    if (value === this.state.billboardNorth) return;
+    this.state.billboardNorth = value;
+    this.view.setBillboardNorth(value);
+    this.loadBillboard();
+  }
+
+  async loadBillboard(options) {
+    const silent = Boolean(options && options.silent);
+    if (!silent) this.view.renderBillboardLoading();
+
+    const seq = ++this.state.billboardSeq;
+    try {
+      const data = await this.model.billboard({
+        northOnly: this.state.billboardNorth,
+        mainOnly: this.state.filterMain,
+      });
+      if (seq !== this.state.billboardSeq) return false;
+      this.state.billboardLoaded = true;
+      this.view.renderBillboard(data, { northOnly: this.state.billboardNorth });
+      return true;
+    } catch (err) {
+      if (seq !== this.state.billboardSeq) return false;
+      this.view.renderBillboardError(err.message);
+      if (!silent) this.view.showToast('龙虎榜加载失败：' + err.message, true);
       return false;
     }
   }
@@ -307,6 +348,9 @@ export class DashboardPresenter {
       const tasks = [this.loadOverview(), this.loadStocks()];
       if (this.state.screenLoaded || this.state.listTab === 'screen') {
         tasks.push(this.loadScreen({ silent: true }));
+      }
+      if (this.state.billboardLoaded || this.state.listTab === 'billboard') {
+        tasks.push(this.loadBillboard({ silent: true }));
       }
       const results = await Promise.all(tasks);
       klineModal.reloadIfOpen();

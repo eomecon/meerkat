@@ -9,6 +9,7 @@ import (
 	"io"
 	"math"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -19,13 +20,19 @@ import (
 )
 
 const (
-	sinaListURL       = "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeData?page=%d&num=%d&sort=symbol&asc=1&node=hs_a&symbol=&_s_r_a=page"
-	stockListPageSize = 100
-	maxStockPages     = 120
-	classifyPageSize  = 100
-	maxClassifyPages  = 100
-	maxBodyBytes      = 8 << 20
-	maxSinaBars       = 700
+	sinaListURL         = "https://vip.stock.finance.sina.com.cn/quotes_service/api/json_v2.php/Market_Center.getHQNodeData?page=%d&num=%d&sort=symbol&asc=1&node=hs_a&symbol=&_s_r_a=page"
+	stockListPageSize   = 100
+	maxStockPages       = 120
+	classifyPageSize    = 100
+	maxClassifyPages    = 100
+	maxBodyBytes        = 8 << 20
+	maxSinaBars         = 700
+	billboardPageSize   = 500
+	maxBillboardPages   = 20
+	eastmoneyDataURL    = "https://datacenter-web.eastmoney.com/api/data/v1/get"
+	billboardReport     = "RPT_DAILYBILLBOARD_DETAILSNEW"
+	billboardBuyReport  = "RPT_BILLBOARD_DAILYDETAILSBUY"
+	billboardSellReport = "RPT_BILLBOARD_DAILYDETAILSSELL"
 )
 
 var (
@@ -143,6 +150,273 @@ func (c *Client) FetchClassifications(ctx context.Context) ([]domain.StockClassi
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].Code < all[j].Code })
 	return all, nil
+}
+
+// FetchBillboards 从东财数据中心拉取最新交易日的龙虎榜个股与买卖席位。
+func (c *Client) FetchBillboards(ctx context.Context) (domain.BillboardDay, error) {
+	out := domain.BillboardDay{Items: []domain.Billboard{}}
+
+	date, err := c.latestBillboardDate(ctx)
+	if err != nil {
+		return out, err
+	}
+	out.TradeDate = date
+
+	rawRows, err := c.fetchEastmoneyAll(ctx, billboardReport, date, "SECURITY_CODE", 1)
+	if err != nil {
+		return out, fmt.Errorf("拉取龙虎榜个股失败: %w", err)
+	}
+	var rows []emBillboardRow
+	if err := json.Unmarshal(rawRows, &rows); err != nil {
+		return out, fmt.Errorf("解析龙虎榜个股失败: %w", err)
+	}
+
+	buySeats, err := c.fetchBillboardSeats(ctx, billboardBuyReport, date)
+	if err != nil {
+		return out, fmt.Errorf("拉取龙虎榜买入席位失败: %w", err)
+	}
+	sellSeats, err := c.fetchBillboardSeats(ctx, billboardSellReport, date)
+	if err != nil {
+		return out, fmt.Errorf("拉取龙虎榜卖出席位失败: %w", err)
+	}
+
+	seatsByTrade := groupBillboardSeats(buySeats, sellSeats)
+	for _, row := range rows {
+		if row.Code == "" {
+			continue
+		}
+		tradeID := strconv.FormatInt(row.TradeID, 10)
+		seats := seatsByTrade[tradeID]
+		northbound := false
+		for _, seat := range seats {
+			if seat.Northbound {
+				northbound = true
+				break
+			}
+		}
+		out.Items = append(out.Items, domain.Billboard{
+			TradeID:      tradeID,
+			TradeDate:    normalizeTradeDate(row.TradeDate),
+			Code:         row.Code,
+			Name:         row.Name,
+			Symbol:       secuCodeSymbol(row.SecuCode, row.Code),
+			Close:        row.Close,
+			PctChange:    row.PctChange,
+			TurnoverRate: row.TurnoverRate,
+			Reason:       strings.TrimSpace(row.Reason),
+			Note:         strings.TrimSpace(row.Note),
+			BuyAmt:       row.BuyAmt,
+			SellAmt:      row.SellAmt,
+			NetAmt:       row.NetAmt,
+			DealAmt:      row.DealAmt,
+			DealRatio:    row.DealRatio,
+			Market:       row.Market,
+			Northbound:   northbound,
+			Seats:        seats,
+		})
+	}
+
+	if len(out.Items) == 0 {
+		return out, errors.New("龙虎榜数据为空")
+	}
+	return out, nil
+}
+
+func (c *Client) latestBillboardDate(ctx context.Context) (string, error) {
+	raw, _, err := c.fetchEastmoneyPage(ctx, billboardReport, "", "TRADE_DATE", -1, 1, 1)
+	if err != nil {
+		return "", fmt.Errorf("查询龙虎榜交易日失败: %w", err)
+	}
+	var rows []struct {
+		TradeDate string `json:"TRADE_DATE"`
+	}
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return "", fmt.Errorf("解析龙虎榜交易日失败: %w", err)
+	}
+	if len(rows) == 0 {
+		return "", errors.New("龙虎榜没有可用交易日")
+	}
+	return normalizeTradeDate(rows[0].TradeDate), nil
+}
+
+func (c *Client) fetchBillboardSeats(ctx context.Context, report, date string) ([]emBillboardSeat, error) {
+	raw, err := c.fetchEastmoneyAll(ctx, report, date, "SECURITY_CODE", 1)
+	if err != nil {
+		return nil, err
+	}
+	var rows []emBillboardSeat
+	if err := json.Unmarshal(raw, &rows); err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// fetchEastmoneyAll 翻页拉取东财数据中心报表的完整 data 数组。
+func (c *Client) fetchEastmoneyAll(ctx context.Context, report, date, sortColumn string, sortType int) (json.RawMessage, error) {
+	all := make([]json.RawMessage, 0, 256)
+	for page := 1; page <= maxBillboardPages; page++ {
+		raw, pages, err := c.fetchEastmoneyPage(ctx, report, date, sortColumn, sortType, page, billboardPageSize)
+		if err != nil {
+			return nil, err
+		}
+		var rows []json.RawMessage
+		if err := json.Unmarshal(raw, &rows); err != nil {
+			return nil, err
+		}
+		all = append(all, rows...)
+		if len(rows) == 0 || page >= pages {
+			break
+		}
+	}
+	return json.Marshal(all)
+}
+
+func (c *Client) fetchEastmoneyPage(ctx context.Context, report, date, sortColumn string, sortType, page, size int) (json.RawMessage, int, error) {
+	q := url.Values{}
+	q.Set("reportName", report)
+	q.Set("columns", "ALL")
+	q.Set("pageNumber", strconv.Itoa(page))
+	q.Set("pageSize", strconv.Itoa(size))
+	q.Set("source", "WEB")
+	q.Set("client", "WEB")
+	q.Set("sortColumns", sortColumn)
+	q.Set("sortTypes", strconv.Itoa(sortType))
+	if date != "" {
+		q.Set("filter", fmt.Sprintf("(TRADE_DATE='%s')", date))
+	}
+
+	body, err := c.get(ctx, eastmoneyDataURL+"?"+q.Encode())
+	if err != nil {
+		return nil, 0, err
+	}
+	var resp struct {
+		Success bool   `json:"success"`
+		Message string `json:"message"`
+		Result  *struct {
+			Pages int             `json:"pages"`
+			Data  json.RawMessage `json:"data"`
+		} `json:"result"`
+	}
+	if err := json.Unmarshal(body, &resp); err != nil {
+		return nil, 0, err
+	}
+	if !resp.Success || resp.Result == nil {
+		if resp.Message == "" {
+			resp.Message = "未知错误"
+		}
+		return nil, 0, errors.New(resp.Message)
+	}
+	return resp.Result.Data, resp.Result.Pages, nil
+}
+
+type emBillboardRow struct {
+	TradeDate    string  `json:"TRADE_DATE"`
+	TradeID      int64   `json:"TRADE_ID"`
+	Code         string  `json:"SECURITY_CODE"`
+	SecuCode     string  `json:"SECUCODE"`
+	Name         string  `json:"SECURITY_NAME_ABBR"`
+	Close        float64 `json:"CLOSE_PRICE"`
+	PctChange    float64 `json:"CHANGE_RATE"`
+	TurnoverRate float64 `json:"TURNOVERRATE"`
+	Reason       string  `json:"EXPLANATION"`
+	Note         string  `json:"EXPLAIN"`
+	BuyAmt       float64 `json:"BILLBOARD_BUY_AMT"`
+	SellAmt      float64 `json:"BILLBOARD_SELL_AMT"`
+	NetAmt       float64 `json:"BILLBOARD_NET_AMT"`
+	DealAmt      float64 `json:"BILLBOARD_DEAL_AMT"`
+	DealRatio    float64 `json:"DEAL_AMOUNT_RATIO"`
+	Market       string  `json:"TRADE_MARKET"`
+}
+
+type emBillboardSeat struct {
+	TradeID string  `json:"TRADE_ID"`
+	Code    string  `json:"SECURITY_CODE"`
+	Dept    string  `json:"OPERATEDEPT_NAME"`
+	Buy     float64 `json:"BUY"`
+	Sell    float64 `json:"SELL"`
+	Net     float64 `json:"NET"`
+}
+
+// groupBillboardSeats 按交易记录归并买卖席位，并在每一侧按金额排序后编号。
+func groupBillboardSeats(buys, sells []emBillboardSeat) map[string][]domain.BillboardSeat {
+	groups := make(map[string]map[string][]domain.BillboardSeat)
+	add := func(rows []emBillboardSeat, side string) {
+		for _, row := range rows {
+			tradeID := strings.TrimSpace(row.TradeID)
+			dept := strings.TrimSpace(row.Dept)
+			if tradeID == "" || dept == "" {
+				continue
+			}
+			if groups[tradeID] == nil {
+				groups[tradeID] = make(map[string][]domain.BillboardSeat)
+			}
+			groups[tradeID][side] = append(groups[tradeID][side], domain.BillboardSeat{
+				Side:       side,
+				Dept:       dept,
+				Buy:        row.Buy,
+				Sell:       row.Sell,
+				Net:        row.Net,
+				Northbound: isNorthboundDept(dept),
+			})
+		}
+	}
+	add(buys, "buy")
+	add(sells, "sell")
+
+	out := make(map[string][]domain.BillboardSeat, len(groups))
+	for tradeID, bySide := range groups {
+		var seats []domain.BillboardSeat
+		for _, side := range []string{"buy", "sell"} {
+			items := bySide[side]
+			sort.SliceStable(items, func(i, j int) bool {
+				if side == "buy" {
+					return items[i].Buy > items[j].Buy
+				}
+				return items[i].Sell > items[j].Sell
+			})
+			for i := range items {
+				items[i].Rank = i + 1
+			}
+			seats = append(seats, items...)
+		}
+		out[tradeID] = seats
+	}
+	return out
+}
+
+func isNorthboundDept(dept string) bool {
+	return strings.Contains(dept, "沪股通") || strings.Contains(dept, "深股通")
+}
+
+func normalizeTradeDate(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if len(raw) >= 10 {
+		return raw[:10]
+	}
+	return raw
+}
+
+func secuCodeSymbol(secuCode, code string) string {
+	parts := strings.SplitN(strings.TrimSpace(secuCode), ".", 2)
+	if len(parts) == 2 {
+		switch strings.ToUpper(parts[1]) {
+		case "SH":
+			return "sh" + code
+		case "SZ":
+			return "sz" + code
+		case "BJ":
+			return "bj" + code
+		}
+	}
+	switch {
+	case strings.HasPrefix(code, "6"):
+		return "sh" + code
+	case strings.HasPrefix(code, "0"), strings.HasPrefix(code, "3"):
+		return "sz" + code
+	case strings.HasPrefix(code, "4"), strings.HasPrefix(code, "8"), strings.HasPrefix(code, "9"):
+		return "bj" + code
+	}
+	return ""
 }
 
 // FetchDailyBars 从腾讯拉取指定股票的未复权日 K 线；腾讯不可用时降级到新浪。

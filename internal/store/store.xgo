@@ -77,8 +77,30 @@ DEFINE FIELD IF NOT EXISTS updated_at ON screen TYPE datetime DEFAULT time::now(
 DEFINE INDEX IF NOT EXISTS screen_kind ON screen FIELDS kind;
 DEFINE INDEX IF NOT EXISTS screen_passed ON screen FIELDS passed;
 
-DEFINE TABLE IF NOT EXISTS sync_state SCHEMAFULL;
-DEFINE FIELD IF NOT EXISTS code ON sync_state TYPE string;
+DEFINE TABLE IF NOT EXISTS billboard SCHEMAFULL;
+DEFINE FIELD IF NOT EXISTS trade_id ON billboard TYPE string;
+DEFINE FIELD IF NOT EXISTS trade_date ON billboard TYPE string;
+DEFINE FIELD IF NOT EXISTS code ON billboard TYPE string;
+DEFINE FIELD IF NOT EXISTS name ON billboard TYPE string;
+DEFINE FIELD IF NOT EXISTS symbol ON billboard TYPE string;
+DEFINE FIELD IF NOT EXISTS close ON billboard TYPE number;
+DEFINE FIELD IF NOT EXISTS pct_change ON billboard TYPE number;
+DEFINE FIELD IF NOT EXISTS turnover_rate ON billboard TYPE number;
+DEFINE FIELD IF NOT EXISTS reason ON billboard TYPE string;
+DEFINE FIELD IF NOT EXISTS note ON billboard TYPE string;
+DEFINE FIELD IF NOT EXISTS buy_amt ON billboard TYPE number;
+DEFINE FIELD IF NOT EXISTS sell_amt ON billboard TYPE number;
+DEFINE FIELD IF NOT EXISTS net_amt ON billboard TYPE number;
+DEFINE FIELD IF NOT EXISTS deal_amt ON billboard TYPE number;
+DEFINE FIELD IF NOT EXISTS deal_ratio ON billboard TYPE number;
+DEFINE FIELD IF NOT EXISTS market ON billboard TYPE string;
+DEFINE FIELD IF NOT EXISTS northbound ON billboard TYPE bool;
+DEFINE FIELD OVERWRITE seats ON billboard TYPE array<object> FLEXIBLE;
+DEFINE FIELD IF NOT EXISTS updated_at ON billboard TYPE datetime DEFAULT time::now();
+DEFINE INDEX IF NOT EXISTS billboard_date ON billboard FIELDS trade_date;
+DEFINE INDEX IF NOT EXISTS billboard_code ON billboard FIELDS code;
+
+DEFINE TABLE IF NOT EXISTS sync_state SCHEMAFULL;DEFINE FIELD IF NOT EXISTS code ON sync_state TYPE string;
 DEFINE FIELD IF NOT EXISTS last_date ON sync_state TYPE option<string>;
 DEFINE FIELD IF NOT EXISTS last_count ON sync_state TYPE int DEFAULT 0;
 DEFINE FIELD IF NOT EXISTS status ON sync_state TYPE string;

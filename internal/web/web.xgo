@@ -36,6 +36,7 @@ type MarketService interface {
 	ListStocks(ctx context.Context, keyword string, page, pageSize int, filter domain.MarketFilter) (domain.StockPage, error)
 	Kline(ctx context.Context, code string, days int) (domain.KlineSeries, error)
 	Screen(ctx context.Context, kind string, turned bool, limit int, filter domain.MarketFilter) (domain.ScreenPage, error)
+	Billboard(ctx context.Context, northOnly bool, filter domain.MarketFilter) (domain.BillboardPage, error)
 }
 
 // Server 使用 yap 引擎提供行情 API 和静态页面。
@@ -70,6 +71,7 @@ func New(market MarketService, logger *slog.Logger, loc *time.Location) (*Server
 	app.Get("/api/stocks", s.handleStocks)
 	app.Get("/api/kline", s.handleKline)
 	app.Get("/api/screen", s.handleScreen)
+	app.Get("/api/billboard", s.handleBillboard)
 	app.Handle("/api/", func(ctx *yap.Context) {
 		writeError(ctx, http.StatusNotFound, "接口不存在")
 	})
@@ -282,6 +284,33 @@ func (s *Server) handleScreen(ctx *yap.Context) {
 	}
 	if data.Buckets == nil {
 		data.Buckets = []domain.ScreenBucket{}
+	}
+	ctx.JSON(http.StatusOK, data)
+}
+
+func (s *Server) handleBillboard(ctx *yap.Context) {
+	north, ok := boolParam(ctx, "north")
+	if !ok {
+		writeError(ctx, http.StatusBadRequest, "north 只支持 1 或 0")
+		return
+	}
+	filter, ok := parseMarketFilter(ctx)
+	if !ok {
+		writeError(ctx, http.StatusBadRequest, "filter 只支持 main 或 all")
+		return
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx.Context(), 12*time.Second)
+	defer cancel()
+
+	data, err := s.market.Billboard(reqCtx, north, filter)
+	if err != nil {
+		s.log.Error("查询龙虎榜失败", "err", err)
+		writeError(ctx, http.StatusInternalServerError, "查询龙虎榜失败")
+		return
+	}
+	if data.Items == nil {
+		data.Items = []domain.Billboard{}
 	}
 	ctx.JSON(http.StatusOK, data)
 }

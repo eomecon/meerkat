@@ -57,13 +57,14 @@ func newRootCmd() *cobra.Command {
 		Example: `  meerkat sync --mode full --days 120   # 全量同步最近 120 个交易日
   meerkat sync --mode incr              # 增量同步
   meerkat derive                        # 基于已入库 K 线重算信号与分类
+  meerkat billboard                     # 只刷新最新龙虎榜
   meerkat serve                         # 定时同步 + 行情看板（http://127.0.0.1:8080）`,
 		Version:       version,
 		SilenceErrors: true,
 		SilenceUsage:  true,
 	}
 	root.SetVersionTemplate("meerkat {{.Version}}\n")
-	root.AddCommand(newSyncCmd(), newDeriveCmd(), newServeCmd(), newVersionCmd())
+	root.AddCommand(newSyncCmd(), newDeriveCmd(), newBillboardCmd(), newServeCmd(), newVersionCmd())
 	return root
 }
 
@@ -202,6 +203,53 @@ func newDeriveCmd() *cobra.Command {
 			syncSvc := service.NewSync(repo, source.NewClient(cfg.Timeout, cfg.RateLimit), logger, loc)
 			signals, screens := syncSvc.RefreshDerived(ctx)
 			logger.Info("重算完成", "signals", signals, "screens", screens)
+			return nil
+		},
+	}
+}
+
+func newBillboardCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "billboard",
+		Short: "刷新最新龙虎榜",
+		Long:  "只拉取最新交易日的龙虎榜个股与买卖席位并写入数据库，不重新同步日 K。",
+		Args:  cobra.NoArgs,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			cfg, err := config.Load()
+			if err != nil {
+				return err
+			}
+			if err := cfg.Validate(); err != nil {
+				return err
+			}
+
+			loc, err := time.LoadLocation(cfg.Timezone)
+			if err != nil {
+				return err
+			}
+
+			logger := newLogger(cfg.LogLevel)
+			slog.SetDefault(logger)
+
+			ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+			defer stop()
+
+			repo, err := store.Open(ctx, cfg)
+			if err != nil {
+				return fmt.Errorf("连接 SurrealDB 失败: %w", err)
+			}
+			defer repo.Close(context.Background())
+
+			if err := repo.EnsureSchema(ctx); err != nil {
+				return err
+			}
+
+			syncSvc := service.NewSync(repo, source.NewClient(cfg.Timeout, cfg.RateLimit), logger, loc)
+			day, err := syncSvc.RefreshBillboards(ctx)
+			if err != nil {
+				return err
+			}
+			logger.Info("龙虎榜刷新完成", "date", day.TradeDate, "count", len(day.Items))
 			return nil
 		},
 	}

@@ -256,6 +256,53 @@ type ScreenPage struct {
 	Items     []ScreenRank   `json:"items"`
 }
 
+// BillboardSeat 是龙虎榜中的一档买卖席位。
+type BillboardSeat struct {
+	Side       string  `json:"side"`
+	Rank       int     `json:"rank"`
+	Dept       string  `json:"dept"`
+	Buy        float64 `json:"buy"`
+	Sell       float64 `json:"sell"`
+	Net        float64 `json:"net"`
+	Northbound bool    `json:"northbound"`
+}
+
+// Billboard 是龙虎榜中的一条个股上榜记录；同一股票可能因多条原因重复出现。
+type Billboard struct {
+	TradeID      string          `json:"trade_id"`
+	TradeDate    string          `json:"trade_date"`
+	Code         string          `json:"code"`
+	Name         string          `json:"name"`
+	Symbol       string          `json:"symbol"`
+	Industry     string          `json:"industry"`
+	Close        float64         `json:"close"`
+	PctChange    float64         `json:"pct_change"`
+	TurnoverRate float64         `json:"turnover_rate"`
+	Reason       string          `json:"reason"`
+	Note         string          `json:"note"`
+	BuyAmt       float64         `json:"buy_amt"`
+	SellAmt      float64         `json:"sell_amt"`
+	NetAmt       float64         `json:"net_amt"`
+	DealAmt      float64         `json:"deal_amt"`
+	DealRatio    float64         `json:"deal_ratio"`
+	Market       string          `json:"market"`
+	Northbound   bool            `json:"northbound"`
+	Seats        []BillboardSeat `json:"seats"`
+}
+
+// BillboardDay 是一次同步抓取到的龙虎榜数据。
+type BillboardDay struct {
+	TradeDate string      `json:"trade_date"`
+	Items     []Billboard `json:"items"`
+}
+
+// BillboardPage 是龙虎榜列表所需的数据。
+type BillboardPage struct {
+	TradeDate string      `json:"trade_date"`
+	Total     int         `json:"total"`
+	Items     []Billboard `json:"items"`
+}
+
 // KlineSeries 是某只股票的日 K 序列及基础信息。
 type KlineSeries struct {
 	Code     string       `json:"code"`

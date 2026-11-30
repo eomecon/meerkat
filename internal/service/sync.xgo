@@ -49,6 +49,7 @@ type Summary struct {
 	Classified int
 	Signals    int
 	Screens    int
+	Billboards int
 	Duration   time.Duration
 }
 
@@ -57,6 +58,7 @@ type StockSource interface {
 	FetchStocks(ctx context.Context) ([]domain.Stock, error)
 	FetchClassifications(ctx context.Context) ([]domain.StockClassification, error)
 	FetchDailyBars(ctx context.Context, symbol string, start, end time.Time, limit int) ([]domain.Bar, error)
+	FetchBillboards(ctx context.Context) (domain.BillboardDay, error)
 }
 
 // SyncRepository 是同步写入所需的持久化接口，由 store 层实现。
@@ -72,6 +74,7 @@ type SyncRepository interface {
 	LoadStockNames(ctx context.Context) (map[string]string, error)
 	UpsertSignals(ctx context.Context, items []domain.SignalSnapshot) error
 	UpsertScreens(ctx context.Context, items []domain.ScreenSnapshot) error
+	ReplaceBillboards(ctx context.Context, day domain.BillboardDay) error
 }
 
 // Sync 编排股票列表刷新、日 K 拉取、增量计算与幂等写入。
@@ -211,6 +214,7 @@ func (s *Sync) Run(ctx context.Context, opts Options) (Summary, error) {
 
 	if ctx.Err() == nil && len(opts.Codes) == 0 && opts.Limit == 0 {
 		sum.Signals, sum.Screens = s.refreshDerived(ctx)
+		sum.Billboards = s.refreshBillboards(ctx)
 	}
 
 	sum.Duration = time.Since(started)
@@ -243,6 +247,35 @@ func (s *Sync) refreshClassifications(ctx context.Context, stocks []domain.Stock
 	}
 	s.logger.Info("个股分类已更新", "count", len(classified))
 	return len(classified)
+}
+
+// refreshBillboards 拉取并写入最新龙虎榜；失败时保留已有结果。
+func (s *Sync) refreshBillboards(ctx context.Context) int {
+	s.logger.Info("刷新龙虎榜")
+	day, err := s.RefreshBillboards(ctx)
+	if err != nil {
+		s.logger.Warn("龙虎榜刷新失败，保留已有结果", "err", err)
+		return 0
+	}
+	if len(day.Items) > 0 {
+		s.logger.Info("龙虎榜已更新", "date", day.TradeDate, "count", len(day.Items))
+	}
+	return len(day.Items)
+}
+
+// RefreshBillboards 只刷新最新龙虎榜，不重新同步日 K。
+func (s *Sync) RefreshBillboards(ctx context.Context) (domain.BillboardDay, error) {
+	day, err := s.source.FetchBillboards(ctx)
+	if err != nil {
+		return day, err
+	}
+	if len(day.Items) == 0 {
+		return day, nil
+	}
+	if err := s.repo.ReplaceBillboards(ctx, day); err != nil {
+		return day, err
+	}
+	return day, nil
 }
 
 // RefreshDerived 基于已入库的 K 线重算共振信号与拐点分类。

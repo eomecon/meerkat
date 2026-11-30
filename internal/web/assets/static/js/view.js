@@ -1,3 +1,5 @@
+import { api } from './api.js';
+
 const MA_COLORS = {
   5: '#f2b44b',
   10: '#5aa9ff',
@@ -25,6 +27,7 @@ const KIND_LABEL = new Map(KIND_ORDER);
 const LIST_HINTS = {
   stocks: '全部 A 股 · 按代码排序',
   movers: '最新交易日涨跌幅前列 · 点击查看 K 线',
+  billboard: '最新交易日龙虎榜 · 点击行查看席位明细',
   ranking: '按多指标共振分数排序 · 指标展示',
   screen: 'MA5/MA20 拐点分类 · 全量保留',
 };
@@ -375,8 +378,29 @@ export class DashboardView {
       listHint: $('list-hint'),
       panelStocks: $('panel-stocks'),
       panelMovers: $('panel-movers'),
+      panelBillboard: $('panel-billboard'),
       panelRanking: $('panel-ranking'),
       panelScreen: $('panel-screen'),
+
+      billboardDate: $('billboard-date'),
+      northToggle: $('north-toggle'),
+      billboardRows: $('billboard-rows'),
+      billboardInfo: $('billboard-info'),
+      bbModal: $('billboard-modal'),
+      bbTitle: $('bb-title'),
+      bbSub: $('bb-sub'),
+      bbReason: $('bb-reason'),
+      bbBuySeats: $('bb-buy-seats'),
+      bbSellSeats: $('bb-sell-seats'),
+      bbClose: $('bb-close'),
+      bbPrice: $('bb-price'),
+      bbChange: $('bb-change'),
+      bbChartDate: $('bb-chart-date'),
+      bbRange: $('bb-range'),
+      bbChartEl: $('bb-chart'),
+      bbChartOverlay: $('bb-chart-overlay'),
+      bbChartMsg: $('bb-chart-msg'),
+      bbChartRetry: $('bb-chart-retry'),
 
       rankRows: $('rank-rows'),
       rankSub: $('rank-sub'),
@@ -411,6 +435,10 @@ export class DashboardView {
       toast: $('toast'),
     };
     this.toastTimer = 0;
+    this.billboardItems = new Map();
+    this.bbChart = null;
+    this.bbDays = 120;
+    this.bbChartSeq = 0;
 
     this.bindEvents();
   }
@@ -422,6 +450,10 @@ export class DashboardView {
 
   setFilterMain(enabled) {
     this.dom.filterToggle.checked = Boolean(enabled);
+  }
+
+  setBillboardNorth(enabled) {
+    this.dom.northToggle.setAttribute('aria-pressed', String(Boolean(enabled)));
   }
 
   bindEvents() {
@@ -452,6 +484,34 @@ export class DashboardView {
       const row = event.target.closest('tr[data-code]');
       if (row) this.emit('selectStock', row.dataset.code, row.dataset.name);
     });
+
+    d.northToggle.addEventListener('click', () => {
+      this.emit('billboardNorth', d.northToggle.getAttribute('aria-pressed') !== 'true');
+    });
+
+    d.billboardRows.addEventListener('click', (event) => {
+      const row = event.target.closest('tr[data-trade-id]');
+      const item = row && this.billboardItems.get(row.dataset.tradeId);
+      if (item) this.openBillboard(item);
+    });
+
+    d.bbClose.addEventListener('click', () => d.bbModal.close());
+    d.bbModal.addEventListener('click', (event) => {
+      if (event.target === d.bbModal) d.bbModal.close();
+    });
+    d.bbModal.addEventListener('close', () => {
+      this.bbChartSeq += 1;
+    });
+    d.bbRange.addEventListener('click', (event) => {
+      const button = event.target.closest('button[data-days]');
+      if (!button) return;
+      const days = Number(button.dataset.days);
+      if (!Number.isFinite(days) || days === this.bbDays) return;
+      this.bbDays = days;
+      this.syncBillboardRange();
+      this.loadBillboardChart();
+    });
+    d.bbChartRetry.addEventListener('click', () => this.loadBillboardChart());
 
     d.searchInput.addEventListener('input', () => {
       const value = d.searchInput.value;
@@ -705,6 +765,268 @@ export class DashboardView {
     }
   }
 
+  renderBillboardLoading() {
+    const d = this.dom;
+    this.billboardItems.clear();
+    d.billboardRows.replaceChildren();
+    const tr = document.createElement('tr');
+    const td = el('td', 'table-empty', '正在加载龙虎榜…');
+    td.colSpan = 12;
+    tr.append(td);
+    d.billboardRows.append(tr);
+    d.billboardInfo.textContent = '正在加载…';
+  }
+
+  renderBillboardError(message) {
+    const d = this.dom;
+    this.billboardItems.clear();
+    d.billboardRows.replaceChildren();
+    const tr = document.createElement('tr');
+    const td = el('td', 'table-empty');
+    td.colSpan = 12;
+    td.append(document.createTextNode('加载失败：' + message + ' '));
+    const retry = el('button', 'btn btn-small', '重试');
+    retry.type = 'button';
+    retry.addEventListener('click', () => this.emit('retryBillboard'));
+    td.append(retry);
+    tr.append(td);
+    d.billboardRows.append(tr);
+    d.billboardInfo.textContent = '加载失败';
+    d.billboardDate.textContent = '—';
+  }
+
+  renderBillboard(data, { northOnly = false } = {}) {
+    const d = this.dom;
+    const rows = Array.isArray(data.items) ? data.items : [];
+    this.billboardItems.clear();
+    d.billboardDate.textContent = data.trade_date ? '榜单日 ' + data.trade_date : '无数据';
+    d.billboardRows.replaceChildren();
+
+    if (!rows.length) {
+      const tr = document.createElement('tr');
+      const td = el('td', 'table-empty', northOnly
+        ? '当前交易日没有北向席位登榜的个股'
+        : '暂无龙虎榜数据，请先运行 ./bin/meerkat billboard');
+      td.colSpan = 12;
+      tr.append(td);
+      d.billboardRows.append(tr);
+      d.billboardInfo.textContent = '共 0 条' + (northOnly ? ' · 只看北向席位' : '');
+      return;
+    }
+
+    const total = Number(data.total) || rows.length;
+    rows.forEach((item, index) => d.billboardRows.append(this.buildBillboardRow(item, index)));
+    d.billboardInfo.textContent = '共 ' + total + ' 条 · 显示 ' + rows.length + ' 条'
+      + (northOnly ? ' · 只看北向席位' : '') + ' · 榜单日 ' + (data.trade_date || '—');
+  }
+
+  buildBillboardRow(item, index) {
+    this.billboardItems.set(item.trade_id, item);
+    const tr = document.createElement('tr');
+    tr.dataset.tradeId = item.trade_id;
+    if (item.northbound) tr.classList.add('is-north');
+    tr.title = '点击查看 ' + (item.name || item.code) + ' 的买卖席位';
+
+    tr.append(el('td', 'rank-col', String(index + 1).padStart(2, '0')));
+    tr.append(el('td', 'bb-code', item.code));
+    tr.append(el('td', null, item.name || item.code));
+
+    const industryTd = el('td', 'col-industry');
+    industryTd.append(el('span', 'industry-cell', item.industry || '—'));
+    tr.append(industryTd);
+
+    tr.append(el('td', 'num', fmtPrice(Number(item.close))));
+
+    const pct = Number(item.pct_change);
+    const pctTd = el('td', 'num');
+    pctTd.append(el('span', dirClass(pct), fmtPct(pct)));
+    tr.append(pctTd);
+
+    const turnover = Number(item.turnover_rate);
+    tr.append(el('td', 'num', Number.isFinite(turnover) ? turnover.toFixed(2) + '%' : '—'));
+
+    const reasonTd = el('td', 'bb-reason');
+    reasonTd.title = item.reason || '';
+    reasonTd.append(el('span', null, item.reason || '—'));
+    tr.append(reasonTd);
+
+    tr.append(this.moneyCell(item.buy_amt));
+    tr.append(this.moneyCell(item.sell_amt));
+    tr.append(this.moneyCell(item.net_amt, true));
+
+    const northTd = document.createElement('td');
+    if (item.northbound) northTd.append(el('span', 'bb-north', '北向'));
+    tr.append(northTd);
+
+    return tr;
+  }
+
+  moneyCell(value, signed) {
+    const td = el('td', 'num');
+    const num = Number(value);
+    if (!Number.isFinite(num)) {
+      td.textContent = '—';
+      return td;
+    }
+    td.title = fmtInt(num) + ' 元';
+    td.append(el('span', signed ? dirClass(num) : null, fmtCompact(num)));
+    return td;
+  }
+
+  openBillboard(item) {
+    const d = this.dom;
+    this.billboardItem = item;
+
+    d.bbTitle.textContent = (item.name || item.code) + ' ' + item.code;
+    const parts = [];
+    if (item.trade_date) parts.push(item.trade_date);
+    parts.push('收盘 ' + fmtPrice(Number(item.close)));
+    parts.push(fmtPct(Number(item.pct_change)));
+    if (Number.isFinite(Number(item.turnover_rate))) parts.push('换手 ' + Number(item.turnover_rate).toFixed(2) + '%');
+    d.bbSub.textContent = parts.join(' · ');
+    d.bbReason.textContent = [item.reason, item.note].filter(Boolean).join(' · ');
+
+    const seats = Array.isArray(item.seats) ? item.seats : [];
+    this.renderSeats(d.bbBuySeats, seats.filter((seat) => seat.side === 'buy'), 'buy');
+    this.renderSeats(d.bbSellSeats, seats.filter((seat) => seat.side === 'sell'), 'sell');
+
+    if (typeof d.bbModal.showModal === 'function') d.bbModal.showModal();
+    else d.bbModal.setAttribute('open', '');
+
+    this.syncBillboardRange();
+    this.initBillboardChart();
+    requestAnimationFrame(() => {
+      if (this.bbChart) this.bbChart.resize();
+    });
+    this.loadBillboardChart();
+  }
+
+  syncBillboardRange() {
+    const d = this.dom;
+    d.bbRange.replaceChildren();
+    for (const days of [20, 60, 120, 250]) {
+      const label = days === 20 ? '1 月' : days === 60 ? '3 月' : days === 120 ? '6 月' : '1 年';
+      const button = el('button', days === this.bbDays ? 'active' : null, label);
+      button.type = 'button';
+      button.dataset.days = String(days);
+      d.bbRange.append(button);
+    }
+  }
+
+  initBillboardChart() {
+    if (this.bbChart || !window.echarts) return Boolean(this.bbChart);
+    this.bbChart = window.echarts.init(this.dom.bbChartEl, null, { renderer: 'canvas' });
+    this.bbChart.setOption({ backgroundColor: 'transparent' });
+    if (typeof ResizeObserver === 'function') {
+      const observer = new ResizeObserver(() => {
+        if (this.bbChart) this.bbChart.resize();
+      });
+      observer.observe(this.dom.bbChartEl);
+    }
+    return true;
+  }
+
+  async loadBillboardChart() {
+    const item = this.billboardItem;
+    if (!item) return;
+
+    const seq = ++this.bbChartSeq;
+    const code = item.code;
+    this.setBillboardChartLoading();
+
+    try {
+      const data = await api('/api/kline?code=' + encodeURIComponent(code) + '&days=' + this.bbDays);
+      if (seq !== this.bbChartSeq) return;
+      this.renderBillboardChart(data);
+    } catch (err) {
+      if (seq !== this.bbChartSeq) return;
+      this.setBillboardChartMessage('K 线加载失败：' + (err.message || '未知错误'));
+    }
+  }
+
+  renderBillboardChart(data) {
+    const d = this.dom;
+    const items = Array.isArray(data.items) ? data.items : [];
+    const last = items[items.length - 1];
+
+    if (!last) {
+      d.bbChartDate.textContent = '';
+      d.bbPrice.textContent = '—';
+      d.bbPrice.className = 'quote-price';
+      d.bbChange.textContent = '';
+      d.bbChange.className = 'quote-change';
+      if (this.bbChart) this.bbChart.clear();
+      this.setBillboardChartMessage('暂无 K 线数据');
+      return;
+    }
+
+    const trend = dirClass(last.pct_change != null ? last.pct_change : last.change);
+    d.bbChartDate.textContent = '截至 ' + last.date;
+    d.bbPrice.textContent = fmtPrice(last.close);
+    d.bbPrice.className = 'quote-price ' + trend;
+    const parts = [];
+    if (last.change != null) parts.push(fmtSigned(last.change));
+    if (last.pct_change != null) parts.push(fmtPct(last.pct_change));
+    d.bbChange.textContent = parts.join('  ') || '—';
+    d.bbChange.className = 'quote-change ' + trend;
+
+    if (!this.initBillboardChart()) {
+      this.setBillboardChartMessage('图表组件加载失败，请刷新页面后重试');
+      return;
+    }
+    this.bbChart.setOption(buildChartOption(items), true);
+    requestAnimationFrame(() => {
+      if (this.bbChart) this.bbChart.resize();
+    });
+    d.bbChartOverlay.classList.add('hidden');
+  }
+
+  setBillboardChartLoading() {
+    const d = this.dom;
+    d.bbChartOverlay.classList.remove('hidden', 'is-message');
+    d.bbChartOverlay.querySelector('.spinner').classList.remove('hidden');
+    d.bbChartMsg.textContent = '加载 K 线…';
+    d.bbChartRetry.classList.add('hidden');
+  }
+
+  setBillboardChartMessage(message) {
+    const d = this.dom;
+    d.bbChartOverlay.classList.remove('hidden');
+    d.bbChartOverlay.classList.add('is-message');
+    d.bbChartOverlay.querySelector('.spinner').classList.add('hidden');
+    d.bbChartMsg.textContent = message;
+    d.bbChartRetry.classList.remove('hidden');
+  }
+
+  renderSeats(target, seats, side) {
+    target.replaceChildren();
+    if (!seats.length) {
+      target.append(el('li', 'bb-seat-empty', side === 'buy' ? '暂无买入席位数据' : '暂无卖出席位数据'));
+      return;
+    }
+    const ordered = seats.slice().sort((a, b) => (Number(a.rank) || 0) - (Number(b.rank) || 0));
+    for (const seat of ordered) {
+      const li = document.createElement('li');
+      li.className = 'bb-seat';
+      const head = el('div', 'bb-seat-head');
+      head.append(el('span', 'bb-seat-rank', String(seat.rank || 0)));
+      head.append(el('span', 'bb-seat-dept', seat.dept || '—'));
+      if (seat.northbound) head.append(el('span', 'bb-north', '北向'));
+      li.append(head);
+
+      const amounts = el('div', 'bb-seat-amounts');
+      const amount = side === 'buy' ? seat.buy : seat.sell;
+      amounts.append(el('span', 'bb-seat-label', side === 'buy' ? '买入' : '卖出'));
+      amounts.append(el('span', null, fmtCompact(Number(amount))));
+      if (Number.isFinite(Number(seat.net))) {
+        amounts.append(el('span', 'bb-seat-label', '净额'));
+        amounts.append(el('span', dirClass(Number(seat.net)), fmtCompact(Number(seat.net))));
+      }
+      li.append(amounts);
+      target.append(li);
+    }
+  }
+
   setListTab(tab) {
     const d = this.dom;
     const key = LIST_HINTS[tab] ? tab : 'stocks';
@@ -715,6 +1037,7 @@ export class DashboardView {
     }
     d.panelStocks.hidden = key !== 'stocks';
     d.panelMovers.hidden = key !== 'movers';
+    d.panelBillboard.hidden = key !== 'billboard';
     d.panelRanking.hidden = key !== 'ranking';
     d.panelScreen.hidden = key !== 'screen';
     d.listHint.textContent = LIST_HINTS[key];

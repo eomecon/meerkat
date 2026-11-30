@@ -52,6 +52,8 @@ func (f *fakeSyncRepo) UpsertScreens(_ context.Context, items []domain.ScreenSna
 	return nil
 }
 
+func (f *fakeSyncRepo) ReplaceBillboards(context.Context, domain.BillboardDay) error { return nil }
+
 func signalPoints(n int, start, step float64) []domain.KlinePoint {
 	day := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	points := make([]domain.KlinePoint, 0, n)

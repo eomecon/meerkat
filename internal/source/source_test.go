@@ -285,3 +285,42 @@ func TestValidSymbol(t *testing.T) {
 		}
 	}
 }
+
+func TestGroupBillboardSeats(t *testing.T) {
+	buys := []emBillboardSeat{
+		{TradeID: "1", Dept: "营业部A", Buy: 100},
+		{TradeID: "1", Dept: "沪股通专用", Buy: 300},
+		{TradeID: "1", Dept: "营业部B", Buy: 200},
+	}
+	sells := []emBillboardSeat{
+		{TradeID: "1", Dept: "营业部C", Sell: 500},
+		{TradeID: "1", Dept: "深股通专用", Sell: 700},
+	}
+	got := groupBillboardSeats(buys, sells)["1"]
+	if len(got) != 5 {
+		t.Fatalf("want 5 seats, got %d: %+v", len(got), got)
+	}
+	if got[0].Side != "buy" || got[0].Dept != "沪股通专用" || got[0].Rank != 1 || !got[0].Northbound {
+		t.Fatalf("buy seats not sorted: %+v", got)
+	}
+	if got[2].Rank != 3 || got[2].Dept != "营业部A" {
+		t.Fatalf("unexpected third buy seat: %+v", got[2])
+	}
+	if got[3].Side != "sell" || got[3].Dept != "深股通专用" || got[3].Rank != 1 || !got[3].Northbound {
+		t.Fatalf("sell seats not sorted: %+v", got[3])
+	}
+}
+
+func TestSecuCodeSymbol(t *testing.T) {
+	cases := []struct{ secuCode, code, want string }{
+		{"000158.SZ", "000158", "sz000158"},
+		{"600000.SH", "600000", "sh600000"},
+		{"920000.BJ", "920000", "bj920000"},
+		{"", "", ""},
+	}
+	for _, tc := range cases {
+		if got := secuCodeSymbol(tc.secuCode, tc.code); got != tc.want {
+			t.Fatalf("secuCodeSymbol(%q) = %q, want %q", tc.secuCode, got, tc.want)
+		}
+	}
+}

@@ -133,6 +133,7 @@
         <div class="tabs list-tabs" id="list-tabs" role="tablist" aria-label="数据列表切换">
           <button class="tab active" type="button" role="tab" aria-selected="true" data-list="stocks">股票行情</button>
           <button class="tab" type="button" role="tab" aria-selected="false" data-list="movers">涨跌幅榜</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-list="billboard">龙虎榜</button>
           <button class="tab" type="button" role="tab" aria-selected="false" data-list="ranking">指标共振</button>
           <button class="tab" type="button" role="tab" aria-selected="false" data-list="screen">拐点分类</button>
         </div>
@@ -205,6 +206,50 @@
               <li class="mover-empty">加载中…</li>
             </ol>
           </div>
+        </div>
+      </section>
+
+      <section class="card rank-card list-panel" id="panel-billboard" role="tabpanel" aria-label="龙虎榜" hidden>
+        <div class="card-head">
+          <div>
+            <h2>龙虎榜</h2>
+            <p class="muted small">最新交易日个股上榜记录与买卖席位 · 点击行查看前五席位</p>
+          </div>
+          <div class="screen-controls">
+            <span class="muted small" id="billboard-date">—</span>
+            <button class="btn btn-small" id="north-toggle" type="button" aria-pressed="false" title="只保留出现沪股通/深股通专用席位的记录">只看北向席位</button>
+          </div>
+        </div>
+
+        <div class="table-wrap rank-wrap">
+          <table class="rank-table billboard-table">
+            <thead>
+              <tr>
+                <th scope="col" class="rank-col">#</th>
+                <th scope="col">代码</th>
+                <th scope="col">名称</th>
+                <th scope="col" class="col-industry">行业</th>
+                <th scope="col" class="num">收盘价</th>
+                <th scope="col" class="num">涨跌幅</th>
+                <th scope="col" class="num">换手率</th>
+                <th scope="col" class="bb-reason">上榜原因</th>
+                <th scope="col" class="num">买入额</th>
+                <th scope="col" class="num">卖出额</th>
+                <th scope="col" class="num">净额</th>
+                <th scope="col">北向</th>
+              </tr>
+            </thead>
+            <tbody id="billboard-rows">
+              <tr>
+                <td class="table-empty" colspan="12">尚未加载</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="screen-foot">
+          <span class="muted small" id="billboard-info">尚未加载</span>
+          <span class="muted small">金额单位：元 · 净额 = 买入额 - 卖出额</span>
         </div>
       </section>
 
@@ -304,6 +349,52 @@
   </main>
 
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <dialog class="billboard-dialog" id="billboard-modal" aria-label="龙虎榜席位明细">
+    <div class="bb-head">
+      <div class="bb-title-wrap">
+        <h2 id="bb-title">—</h2>
+        <p class="muted small" id="bb-sub">—</p>
+      </div>
+      <div class="bb-actions">
+        <button class="btn btn-small bb-close" id="bb-close" type="button" aria-label="关闭席位明细">×</button>
+      </div>
+    </div>
+    <p class="bb-reason" id="bb-reason"></p>
+    <div class="bb-body">
+      <section class="bb-chart-card" aria-label="个股日 K 线">
+        <div class="bb-chart-head">
+          <div class="chart-quote">
+            <span class="quote-price" id="bb-price">—</span>
+            <span class="quote-change" id="bb-change"></span>
+            <span class="muted small" id="bb-chart-date"></span>
+          </div>
+          <div class="segmented" id="bb-range" role="group" aria-label="K 线周期"></div>
+        </div>
+        <div class="chart-body bb-chart-body">
+          <div id="bb-chart" role="img" aria-label="日 K 线图"></div>
+          <div class="chart-overlay" id="bb-chart-overlay">
+            <div class="chart-overlay-inner">
+              <span class="spinner" aria-hidden="true"></span>
+              <p id="bb-chart-msg">加载中…</p>
+              <button class="btn btn-small hidden" id="bb-chart-retry" type="button">重试</button>
+            </div>
+          </div>
+        </div>
+      </section>
+      <section class="bb-seats-col" aria-label="买卖席位">
+        <div class="bb-seat-section">
+          <h3>买入前五</h3>
+          <ol class="bb-seats" id="bb-buy-seats"></ol>
+        </div>
+        <div class="bb-seat-section">
+          <h3>卖出前五</h3>
+          <ol class="bb-seats" id="bb-sell-seats"></ol>
+        </div>
+      </section>
+    </div>
+  </dialog>
+
 
   <script src="/vendor/echarts.min.js"></script>
   <script type="module" src="/app.js"></script>

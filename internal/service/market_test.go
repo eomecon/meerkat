@@ -30,6 +30,10 @@ func (f *fakeMarketRepo) Screen(context.Context, string, bool, int, domain.Marke
 	return domain.ScreenPage{}, nil
 }
 
+func (f *fakeMarketRepo) Billboard(context.Context, bool, domain.MarketFilter) (domain.BillboardPage, error) {
+	return domain.BillboardPage{}, nil
+}
+
 func TestMarketKlineSignalWindow(t *testing.T) {
 	day := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	items := make([]domain.KlinePoint, 0, 130)

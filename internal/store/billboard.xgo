@@ -1,0 +1,195 @@
+package store
+
+import (
+	"context"
+	"fmt"
+
+	surrealdb "github.com/surrealdb/surrealdb.go"
+
+	"github.com/eomecon/meerkat/internal/domain"
+)
+
+const upsertBillboardSQL = `
+INSERT INTO billboard $rows ON DUPLICATE KEY UPDATE
+  trade_date = $input.trade_date,
+  code = $input.code,
+  name = $input.name,
+  symbol = $input.symbol,
+  close = $input.close,
+  pct_change = $input.pct_change,
+  turnover_rate = $input.turnover_rate,
+  reason = $input.reason,
+  note = $input.note,
+  buy_amt = $input.buy_amt,
+  sell_amt = $input.sell_amt,
+  net_amt = $input.net_amt,
+  deal_amt = $input.deal_amt,
+  deal_ratio = $input.deal_ratio,
+  market = $input.market,
+  northbound = $input.northbound,
+  seats = $input.seats,
+  updated_at = time::now();
+`
+
+const pruneBillboardSQL = `DELETE billboard WHERE trade_date < $date;`
+
+const latestBillboardDateSQL = `
+SELECT trade_date FROM billboard ORDER BY trade_date DESC LIMIT 1;
+`
+
+const billboardPageSQL = `
+SELECT trade_id, trade_date, code, name, symbol, close, pct_change, turnover_rate,
+       reason, note, buy_amt, sell_amt, net_amt, deal_amt, deal_ratio, market, northbound, seats,
+       (SELECT industry ?? "" AS industry FROM stock WHERE code = $parent.code)[0] AS stock
+FROM billboard
+WHERE trade_date = $date AND ($northOnly = false OR northbound = true)` + screenMainFilter + `
+ORDER BY net_amt DESC, code ASC;
+`
+
+// ReplaceBillboards 写入最新交易日的龙虎榜，并清理更早日期的记录。
+func (s *Store) ReplaceBillboards(ctx context.Context, day domain.BillboardDay) error {
+	if day.TradeDate == "" || len(day.Items) == 0 {
+		return nil
+	}
+
+	const chunkSize = 400
+	for from := 0; from < len(day.Items); from += chunkSize {
+		to := from + chunkSize
+		if to > len(day.Items) {
+			to = len(day.Items)
+		}
+		rows := make([]map[string]any, 0, to-from)
+		for _, item := range day.Items[from:to] {
+			seats := make([]map[string]any, 0, len(item.Seats))
+			for _, seat := range item.Seats {
+				seats = append(seats, map[string]any{
+					"side":       seat.Side,
+					"rank":       seat.Rank,
+					"dept":       seat.Dept,
+					"buy":        seat.Buy,
+					"sell":       seat.Sell,
+					"net":        seat.Net,
+					"northbound": seat.Northbound,
+				})
+			}
+			rows = append(rows, map[string]any{
+				"id":            item.TradeID,
+				"trade_id":      item.TradeID,
+				"trade_date":    day.TradeDate,
+				"code":          item.Code,
+				"name":          item.Name,
+				"symbol":        item.Symbol,
+				"close":         item.Close,
+				"pct_change":    item.PctChange,
+				"turnover_rate": item.TurnoverRate,
+				"reason":        item.Reason,
+				"note":          item.Note,
+				"buy_amt":       item.BuyAmt,
+				"sell_amt":      item.SellAmt,
+				"net_amt":       item.NetAmt,
+				"deal_amt":      item.DealAmt,
+				"deal_ratio":    item.DealRatio,
+				"market":        item.Market,
+				"northbound":    item.Northbound,
+				"seats":         seats,
+			})
+		}
+		if _, err := surrealdb.Query[any](ctx, s.db, upsertBillboardSQL,
+			map[string]any{"rows": rows}); err != nil {
+			return fmt.Errorf("写入龙虎榜失败: %w", err)
+		}
+	}
+
+	if _, err := surrealdb.Query[any](ctx, s.db, pruneBillboardSQL,
+		map[string]any{"date": day.TradeDate}); err != nil {
+		return fmt.Errorf("清理过期龙虎榜失败: %w", err)
+	}
+	return nil
+}
+
+// Billboard 返回最新交易日的龙虎榜；northOnly 为 true 时只保留有北向席位的记录。
+func (s *Store) Billboard(ctx context.Context, northOnly bool, filter domain.MarketFilter) (domain.BillboardPage, error) {
+	out := domain.BillboardPage{Items: []domain.Billboard{}}
+
+	type dateRow struct {
+		TradeDate string `json:"trade_date"`
+	}
+	dateRes, err := surrealdb.Query[[]dateRow](ctx, s.db, latestBillboardDateSQL, nil)
+	if err != nil {
+		return out, fmt.Errorf("查询龙虎榜交易日失败: %w", err)
+	}
+	if len(*dateRes) == 0 || len((*dateRes)[0].Result) == 0 {
+		return out, nil
+	}
+	out.TradeDate = (*dateRes)[0].Result[0].TradeDate
+
+	type row struct {
+		TradeID      string                 `json:"trade_id"`
+		TradeDate    string                 `json:"trade_date"`
+		Code         string                 `json:"code"`
+		Name         string                 `json:"name"`
+		Symbol       string                 `json:"symbol"`
+		Close        float64                `json:"close"`
+		PctChange    float64                `json:"pct_change"`
+		TurnoverRate float64                `json:"turnover_rate"`
+		Reason       string                 `json:"reason"`
+		Note         string                 `json:"note"`
+		BuyAmt       float64                `json:"buy_amt"`
+		SellAmt      float64                `json:"sell_amt"`
+		NetAmt       float64                `json:"net_amt"`
+		DealAmt      float64                `json:"deal_amt"`
+		DealRatio    float64                `json:"deal_ratio"`
+		Market       string                 `json:"market"`
+		Northbound   bool                   `json:"northbound"`
+		Seats        []domain.BillboardSeat `json:"seats"`
+		Stock        *struct {
+			Industry string `json:"industry"`
+		} `json:"stock"`
+	}
+	res, err := surrealdb.Query[[]row](ctx, s.db, billboardPageSQL,
+		map[string]any{
+			"date":      out.TradeDate,
+			"northOnly": northOnly,
+			"mainOnly":  filter.MainBoardOnly,
+		})
+	if err != nil {
+		return out, fmt.Errorf("查询龙虎榜失败: %w", err)
+	}
+	if len(*res) == 0 {
+		return out, nil
+	}
+	for _, item := range (*res)[0].Result {
+		entry := domain.Billboard{
+			TradeID:      item.TradeID,
+			TradeDate:    item.TradeDate,
+			Code:         item.Code,
+			Name:         item.Name,
+			Symbol:       item.Symbol,
+			Close:        item.Close,
+			PctChange:    item.PctChange,
+			TurnoverRate: item.TurnoverRate,
+			Reason:       item.Reason,
+			Note:         item.Note,
+			BuyAmt:       item.BuyAmt,
+			SellAmt:      item.SellAmt,
+			NetAmt:       item.NetAmt,
+			DealAmt:      item.DealAmt,
+			DealRatio:    item.DealRatio,
+			Market:       item.Market,
+			Northbound:   item.Northbound,
+			Seats:        item.Seats,
+		}
+		if entry.Seats == nil {
+			entry.Seats = []domain.BillboardSeat{}
+		}
+		if item.Stock != nil {
+			entry.Industry = item.Stock.Industry
+		}
+		if entry.Name == "" {
+			entry.Name = entry.Code
+		}
+		out.Items = append(out.Items, entry)
+	}
+	out.Total = len(out.Items)
+	return out, nil
+}

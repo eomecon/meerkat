@@ -4,6 +4,7 @@ const API = {
   overview: '/api/overview',
   stocks: '/api/stocks',
   screen: '/api/screen',
+  billboard: '/api/billboard',
 };
 
 export class MarketModel {
@@ -18,6 +19,14 @@ export class MarketModel {
     params.set('page', String(page));
     params.set('page_size', String(pageSize));
     return api(API.stocks + '?' + params.toString());
+  }
+
+  billboard({ northOnly = false, mainOnly = false } = {}) {
+    const params = new URLSearchParams();
+    if (northOnly) params.set('north', '1');
+    if (mainOnly) params.set('filter', 'main');
+    const query = params.toString();
+    return api(API.billboard + (query ? '?' + query : ''));
   }
 
   screen({ kind = '', turned = false, limit = 300, mainOnly = false } = {}) {

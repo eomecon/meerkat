@@ -17,25 +17,29 @@ import (
 )
 
 type fakeStore struct {
-	overview    domain.Overview
-	overviewErr error
-	page        domain.StockPage
-	pageErr     error
-	series      domain.KlineSeries
-	klineErr    error
-	screen      domain.ScreenPage
-	screenErr   error
+	overview     domain.Overview
+	overviewErr  error
+	page         domain.StockPage
+	pageErr      error
+	series       domain.KlineSeries
+	klineErr     error
+	screen       domain.ScreenPage
+	screenErr    error
+	billboard    domain.BillboardPage
+	billboardErr error
 
-	gotKeyword      string
-	gotPage         int
-	gotPageSize     int
-	gotFilter       domain.MarketFilter
-	gotCode         string
-	gotDays         int
-	gotScreenKind   string
-	gotScreenLimit  int
-	gotScreenTurn   bool
-	gotScreenFilter domain.MarketFilter
+	gotKeyword         string
+	gotPage            int
+	gotPageSize        int
+	gotFilter          domain.MarketFilter
+	gotCode            string
+	gotDays            int
+	gotScreenKind      string
+	gotScreenLimit     int
+	gotScreenTurn      bool
+	gotScreenFilter    domain.MarketFilter
+	gotBillboardNorth  bool
+	gotBillboardFilter domain.MarketFilter
 }
 
 func (f *fakeStore) Overview(_ context.Context, filter domain.MarketFilter) (domain.Overview, error) {
@@ -63,6 +67,12 @@ func (f *fakeStore) Screen(_ context.Context, kind string, turned bool, limit in
 	f.gotScreenLimit = limit
 	f.gotScreenFilter = filter
 	return f.screen, f.screenErr
+}
+
+func (f *fakeStore) Billboard(_ context.Context, northOnly bool, filter domain.MarketFilter) (domain.BillboardPage, error) {
+	f.gotBillboardNorth = northOnly
+	f.gotBillboardFilter = filter
+	return f.billboard, f.billboardErr
 }
 
 func newTestServer(t *testing.T, market MarketService) *Server {
@@ -505,8 +515,9 @@ func TestHealthAndStatic(t *testing.T) {
 	index := rec.Body.String()
 	for _, want := range []string{
 		"Meerkat", "/app.js", "/style.css", "/vendor/echarts.min.js",
-		`data-list="stocks"`, `data-list="movers"`, `data-list="ranking"`, `data-list="screen"`,
-		`id="panel-stocks"`, `id="panel-movers"`, `id="panel-ranking"`, `id="panel-screen"`,
+		`data-list="stocks"`, `data-list="movers"`, `data-list="billboard"`, `data-list="ranking"`, `data-list="screen"`,
+		`id="panel-stocks"`, `id="panel-movers"`, `id="panel-billboard"`, `id="panel-ranking"`, `id="panel-screen"`,
+		`id="billboard-modal"`, `id="north-toggle"`, `id="bb-chart"`, `id="bb-buy-seats"`,
 	} {
 		if !strings.Contains(index, want) {
 			t.Fatalf("index missing %q", want)
@@ -568,6 +579,62 @@ func TestScreenDefaultsAndEmptyLists(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("body missing %s: %s", want, body)
 		}
+	}
+}
+
+func TestBillboardEndpoint(t *testing.T) {
+	st := &fakeStore{billboard: domain.BillboardPage{
+		TradeDate: "2026-11-30",
+		Total:     1,
+		Items: []domain.Billboard{{
+			TradeID: "1001", TradeDate: "2026-11-30", Code: "600000", Name: "浦发银行",
+			Close: 10.5, PctChange: 10.02, TurnoverRate: 1.2, Reason: "日涨幅偏离值达到7%",
+			BuyAmt: 1e8, SellAmt: 4e7, NetAmt: 6e7, Northbound: true,
+			Seats: []domain.BillboardSeat{{Side: "buy", Rank: 1, Dept: "沪股通专用", Buy: 8e7, Northbound: true}},
+		}},
+	}}
+	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/billboard?north=1&filter=main")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if !st.gotBillboardNorth || !st.gotBillboardFilter.MainBoardOnly {
+		t.Fatalf("store args = north %v filter %+v", st.gotBillboardNorth, st.gotBillboardFilter)
+	}
+
+	var body domain.BillboardPage
+	decodeJSON(t, rec, &body)
+	if body.TradeDate != "2026-11-30" || body.Total != 1 || len(body.Items) != 1 {
+		t.Fatalf("unexpected page: %+v", body)
+	}
+	item := body.Items[0]
+	if item.Code != "600000" || !item.Northbound || len(item.Seats) != 1 || !item.Seats[0].Northbound {
+		t.Fatalf("unexpected item: %+v", item)
+	}
+}
+
+func TestBillboardDefaultsAndEmptyLists(t *testing.T) {
+	st := &fakeStore{}
+	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/billboard")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if st.gotBillboardNorth || st.gotBillboardFilter.MainBoardOnly {
+		t.Fatalf("store args = north %v filter %+v", st.gotBillboardNorth, st.gotBillboardFilter)
+	}
+	if !strings.Contains(rec.Body.String(), `"items":[]`) {
+		t.Fatalf("body = %s", rec.Body.String())
+	}
+}
+
+func TestBillboardValidation(t *testing.T) {
+	for _, target := range []string{"/api/billboard?north=yes", "/api/billboard?filter=gem"} {
+		t.Run(target, func(t *testing.T) {
+			rec := doRequest(t, newTestServer(t, &fakeStore{}), http.MethodGet, target)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+		})
 	}
 }
 
