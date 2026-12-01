@@ -11,9 +11,11 @@ import (
 )
 
 type fakeSyncRepo struct {
-	bars    map[string][]domain.KlinePoint
-	signals []domain.SignalSnapshot
-	screens []domain.ScreenSnapshot
+	bars       map[string][]domain.KlinePoint
+	signals    []domain.SignalSnapshot
+	screens    []domain.ScreenSnapshot
+	firstBoard []domain.FirstBoardSnapshot
+	turnWatch  []domain.TurnWatchSnapshot
 }
 
 func (f *fakeSyncRepo) EnsureSchema(context.Context) error { return nil }
@@ -52,6 +54,20 @@ func (f *fakeSyncRepo) UpsertScreens(_ context.Context, items []domain.ScreenSna
 	return nil
 }
 
+func (f *fakeSyncRepo) LoadStockIndustries(context.Context) (map[string]string, error) {
+	return map[string]string{}, nil
+}
+
+func (f *fakeSyncRepo) UpsertFirstBoards(_ context.Context, items []domain.FirstBoardSnapshot) error {
+	f.firstBoard = append(f.firstBoard, items...)
+	return nil
+}
+
+func (f *fakeSyncRepo) UpsertTurnWatches(_ context.Context, items []domain.TurnWatchSnapshot) error {
+	f.turnWatch = append(f.turnWatch, items...)
+	return nil
+}
+
 func (f *fakeSyncRepo) ReplaceBillboards(context.Context, domain.BillboardDay) error { return nil }
 
 func signalPoints(n int, start, step float64) []domain.KlinePoint {
@@ -78,12 +94,18 @@ func TestRefreshSignals(t *testing.T) {
 	}}
 	syncSvc := NewSync(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), time.UTC)
 
-	signals, screens := syncSvc.refreshDerived(context.Background())
+	signals, screens, boards, watches := syncSvc.refreshDerived(context.Background())
 	if signals != 2 {
 		t.Fatalf("refreshDerived signals = %d, want 2", signals)
 	}
 	if screens != 1 {
 		t.Fatalf("refreshDerived screens = %d, want 1", screens)
+	}
+	if boards != 0 {
+		t.Fatalf("refreshDerived first boards = %d, want 0", boards)
+	}
+	if watches != 0 || len(repo.turnWatch) != 0 {
+		t.Fatalf("refreshDerived turn watches = %d/%d, want 0", watches, len(repo.turnWatch))
 	}
 	if len(repo.signals) != 2 {
 		t.Fatalf("upserted %d signals, want 2", len(repo.signals))
@@ -116,14 +138,41 @@ func TestRefreshSignals(t *testing.T) {
 	}
 }
 
+func TestBuildSectors(t *testing.T) {
+	series := map[string][]domain.KlinePoint{
+		"600000": signalPoints(60, 10, 0.1),
+		"600001": signalPoints(60, 20, 0.2),
+	}
+	limitUp := series["600000"][59]
+	prev := series["600000"][58].Close
+	limitUp.Close = prev * 1.1
+	limitUp.High = limitUp.Close
+	series["600000"][59] = limitUp
+	latest := limitUp.Date
+
+	industries := map[string]string{"600000": "银行", "600001": "银行"}
+	env := buildSectors(series, map[string]string{}, industries, latest)["银行"]
+
+	if env.LimitUps != 1 {
+		t.Fatalf("limit ups = %d, want 1", env.LimitUps)
+	}
+	if env.Momentum5 <= 0 {
+		t.Fatalf("momentum5 = %v, want positive", env.Momentum5)
+	}
+	if env.Breadth != 1 {
+		t.Fatalf("breadth = %v, want 1", env.Breadth)
+	}
+}
+
 func TestRefreshSignalsEmpty(t *testing.T) {
 	repo := &fakeSyncRepo{}
 	syncSvc := NewSync(repo, nil, slog.New(slog.NewTextHandler(io.Discard, nil)), time.UTC)
-	signals, screens := syncSvc.refreshDerived(context.Background())
-	if signals != 0 || screens != 0 {
-		t.Fatalf("refreshDerived = (%d, %d), want (0, 0)", signals, screens)
+	signals, screens, boards, watches := syncSvc.refreshDerived(context.Background())
+	if signals != 0 || screens != 0 || boards != 0 || watches != 0 {
+		t.Fatalf("refreshDerived = (%d, %d, %d, %d), want zeros", signals, screens, boards, watches)
 	}
-	if len(repo.signals) != 0 || len(repo.screens) != 0 {
-		t.Fatalf("upserted %d signals / %d screens, want 0", len(repo.signals), len(repo.screens))
+	if len(repo.signals) != 0 || len(repo.screens) != 0 || len(repo.firstBoard) != 0 || len(repo.turnWatch) != 0 {
+		t.Fatalf("upserted %d signals / %d screens / %d boards / %d watches, want 0",
+			len(repo.signals), len(repo.screens), len(repo.firstBoard), len(repo.turnWatch))
 	}
 }

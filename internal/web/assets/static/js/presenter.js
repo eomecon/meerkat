@@ -4,7 +4,7 @@ import { klineModal } from './kline-modal.js';
 
 const FILTER_STORAGE_KEY = 'meerkat.filterMain';
 const LIST_TAB_STORAGE_KEY = 'meerkat.listTab';
-const LIST_TABS = ['stocks', 'movers', 'billboard', 'ranking', 'screen'];
+const LIST_TABS = ['stocks', 'movers', 'billboard', 'ranking', 'screen', 'firstboard', 'turnwatch'];
 const SCREEN_LIMIT = 300;
 
 function loadFilterMain() {
@@ -57,11 +57,17 @@ export class DashboardPresenter {
       screenKind: '',
       screenTurned: false,
       screenLoaded: false,
+      firstboardTier: '',
+      firstboardLoaded: false,
+      turnwatchGrade: '',
+      turnwatchLoaded: false,
       billboardNorth: false,
       billboardLoaded: false,
       stocksSeq: 0,
       overviewSeq: 0,
       screenSeq: 0,
+      firstboardSeq: 0,
+      turnwatchSeq: 0,
       billboardSeq: 0,
       refreshing: false,
     };
@@ -73,6 +79,10 @@ export class DashboardPresenter {
       screenKind: (kind) => this.setScreenKind(kind),
       screenTurned: (turned) => this.setScreenTurned(turned),
       retryScreen: () => this.loadScreen(),
+      firstboardTier: (tier) => this.setFirstBoardTier(tier),
+      retryFirstBoard: () => this.loadFirstBoard(),
+      turnwatchGrade: (grade) => this.setTurnWatchGrade(grade),
+      retryTurnWatch: () => this.loadTurnWatch(),
       billboardNorth: (northOnly) => this.setBillboardNorth(northOnly),
       retryBillboard: () => this.loadBillboard(),
       searchInput: (value) => this.onSearchInput(value),
@@ -97,6 +107,8 @@ export class DashboardPresenter {
     this.loadOverview();
     this.loadStocks();
     if (this.state.listTab === 'screen') this.loadScreen();
+    if (this.state.listTab === 'firstboard') this.loadFirstBoard();
+    if (this.state.listTab === 'turnwatch') this.loadTurnWatch();
     if (this.state.listTab === 'billboard') this.loadBillboard();
   }
 
@@ -159,6 +171,12 @@ export class DashboardPresenter {
     if (this.state.screenLoaded || this.state.listTab === 'screen') {
       this.loadScreen({ silent: true });
     }
+    if (this.state.firstboardLoaded || this.state.listTab === 'firstboard') {
+      this.loadFirstBoard({ silent: true });
+    }
+    if (this.state.turnwatchLoaded || this.state.listTab === 'turnwatch') {
+      this.loadTurnWatch({ silent: true });
+    }
     if (this.state.billboardLoaded || this.state.listTab === 'billboard') {
       this.loadBillboard({ silent: true });
     }
@@ -170,6 +188,8 @@ export class DashboardPresenter {
     saveListTab(tab);
     this.view.setListTab(tab);
     if (tab === 'screen' && !this.state.screenLoaded) this.loadScreen();
+    if (tab === 'firstboard' && !this.state.firstboardLoaded) this.loadFirstBoard();
+    if (tab === 'turnwatch' && !this.state.turnwatchLoaded) this.loadTurnWatch();
     if (tab === 'billboard' && !this.state.billboardLoaded) this.loadBillboard();
   }
 
@@ -211,6 +231,68 @@ export class DashboardPresenter {
       if (seq !== this.state.screenSeq) return false;
       this.view.renderScreenError(err.message);
       if (!silent) this.view.showToast('拐点分类加载失败：' + err.message, true);
+      return false;
+    }
+  }
+
+  setFirstBoardTier(tier) {
+    const value = String(tier || '');
+    if (value === this.state.firstboardTier) return;
+    this.state.firstboardTier = value;
+    this.loadFirstBoard();
+  }
+
+  async loadFirstBoard(options) {
+    const silent = Boolean(options && options.silent);
+    if (!silent) this.view.renderFirstBoardLoading();
+
+    const seq = ++this.state.firstboardSeq;
+    try {
+      const data = await this.model.firstboard({
+        tier: this.state.firstboardTier,
+        limit: SCREEN_LIMIT,
+        mainOnly: this.state.filterMain,
+      });
+      if (seq !== this.state.firstboardSeq) return false;
+      this.state.firstboardLoaded = true;
+      this.view.renderFirstBoard(data, { tier: this.state.firstboardTier });
+      this.view.updateSelectedRow(this.state.selected);
+      return true;
+    } catch (err) {
+      if (seq !== this.state.firstboardSeq) return false;
+      this.view.renderFirstBoardError(err.message);
+      if (!silent) this.view.showToast('质量首板加载失败：' + err.message, true);
+      return false;
+    }
+  }
+
+  setTurnWatchGrade(grade) {
+    const value = String(grade || '');
+    if (value === this.state.turnwatchGrade) return;
+    this.state.turnwatchGrade = value;
+    this.loadTurnWatch();
+  }
+
+  async loadTurnWatch(options) {
+    const silent = Boolean(options && options.silent);
+    if (!silent) this.view.renderTurnWatchLoading();
+
+    const seq = ++this.state.turnwatchSeq;
+    try {
+      const data = await this.model.turnwatch({
+        grade: this.state.turnwatchGrade,
+        limit: SCREEN_LIMIT,
+        mainOnly: this.state.filterMain,
+      });
+      if (seq !== this.state.turnwatchSeq) return false;
+      this.state.turnwatchLoaded = true;
+      this.view.renderTurnWatch(data, { grade: this.state.turnwatchGrade });
+      this.view.updateSelectedRow(this.state.selected);
+      return true;
+    } catch (err) {
+      if (seq !== this.state.turnwatchSeq) return false;
+      this.view.renderTurnWatchError(err.message);
+      if (!silent) this.view.showToast('拐头观察加载失败：' + err.message, true);
       return false;
     }
   }
@@ -348,6 +430,12 @@ export class DashboardPresenter {
       const tasks = [this.loadOverview(), this.loadStocks()];
       if (this.state.screenLoaded || this.state.listTab === 'screen') {
         tasks.push(this.loadScreen({ silent: true }));
+      }
+      if (this.state.firstboardLoaded || this.state.listTab === 'firstboard') {
+        tasks.push(this.loadFirstBoard({ silent: true }));
+      }
+      if (this.state.turnwatchLoaded || this.state.listTab === 'turnwatch') {
+        tasks.push(this.loadTurnWatch({ silent: true }));
       }
       if (this.state.billboardLoaded || this.state.listTab === 'billboard') {
         tasks.push(this.loadBillboard({ silent: true }));

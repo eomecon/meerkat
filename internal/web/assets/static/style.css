@@ -1371,6 +1371,59 @@ summary:focus-visible {
   color: var(--text-3);
 }
 
+#panel-firstboard .table-wrap {
+  max-height: 610px;
+}
+
+.tier-tag {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 8px;
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.tier-tag.is-a {
+  background: var(--up-soft);
+  color: var(--up);
+}
+
+.tier-tag.is-b {
+  background: rgba(90, 169, 255, 0.16);
+  color: #7fbfff;
+}
+
+.tier-tag.is-c {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-3);
+}
+
+.tier-tag.is-full {
+  background: var(--up-soft);
+  color: var(--up);
+}
+
+.tier-tag.is-near {
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-3);
+}
+
+.quality-score {
+  font-variant-numeric: tabular-nums;
+  font-weight: 600;
+}
+
+.fb-reason {
+  max-width: 280px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-2);
+}
+
 .screen-controls {
   display: flex;
   align-items: center;

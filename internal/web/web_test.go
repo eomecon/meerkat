@@ -25,6 +25,10 @@ type fakeStore struct {
 	klineErr     error
 	screen       domain.ScreenPage
 	screenErr    error
+	firstBoard   domain.FirstBoardPage
+	firstBoardErr error
+	turnWatch    domain.TurnWatchPage
+	turnWatchErr error
 	billboard    domain.BillboardPage
 	billboardErr error
 
@@ -38,6 +42,12 @@ type fakeStore struct {
 	gotScreenLimit     int
 	gotScreenTurn      bool
 	gotScreenFilter    domain.MarketFilter
+	gotFirstBoardTier  string
+	gotFirstBoardLimit int
+	gotFirstBoardFilter domain.MarketFilter
+	gotTurnWatchGrade  string
+	gotTurnWatchLimit  int
+	gotTurnWatchFilter domain.MarketFilter
 	gotBillboardNorth  bool
 	gotBillboardFilter domain.MarketFilter
 }
@@ -67,6 +77,20 @@ func (f *fakeStore) Screen(_ context.Context, kind string, turned bool, limit in
 	f.gotScreenLimit = limit
 	f.gotScreenFilter = filter
 	return f.screen, f.screenErr
+}
+
+func (f *fakeStore) FirstBoard(_ context.Context, tier string, limit int, filter domain.MarketFilter) (domain.FirstBoardPage, error) {
+	f.gotFirstBoardTier = tier
+	f.gotFirstBoardLimit = limit
+	f.gotFirstBoardFilter = filter
+	return f.firstBoard, f.firstBoardErr
+}
+
+func (f *fakeStore) TurnWatch(_ context.Context, grade string, limit int, filter domain.MarketFilter) (domain.TurnWatchPage, error) {
+	f.gotTurnWatchGrade = grade
+	f.gotTurnWatchLimit = limit
+	f.gotTurnWatchFilter = filter
+	return f.turnWatch, f.turnWatchErr
 }
 
 func (f *fakeStore) Billboard(_ context.Context, northOnly bool, filter domain.MarketFilter) (domain.BillboardPage, error) {
@@ -579,6 +603,157 @@ func TestScreenDefaultsAndEmptyLists(t *testing.T) {
 		if !strings.Contains(body, want) {
 			t.Fatalf("body missing %s: %s", want, body)
 		}
+	}
+}
+
+func TestFirstBoardEndpoint(t *testing.T) {
+	st := &fakeStore{firstBoard: domain.FirstBoardPage{
+		TradeDate: "2026-12-01",
+		Total:     2,
+		Buckets: []domain.FirstBoardBucket{
+			{Tier: "A", Total: 1, Passed: 1},
+			{Tier: "C", Total: 1, Passed: 0},
+		},
+		Items: []domain.FirstBoardRank{{
+			Rank: 1,
+			FirstBoardSnapshot: domain.FirstBoardSnapshot{
+				Code: "000831", TradeDate: "2026-12-01", Tier: "A", Quality: 7,
+				Pattern: "small_turn", Pass: true, Score: 3.7e12, Close: 12.5,
+				SectorLimitUps: 3, SectorMomentum5: 0.021, SectorBreadth: 0.55,
+				Reasons: []string{"首板", "量价齐升"},
+			},
+			Name: "中国稀土", Symbol: "sz000831", Industry: "小金属",
+		}},
+	}}
+	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/firstboard?tier=a&limit=50&filter=main")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if st.gotFirstBoardTier != "A" || st.gotFirstBoardLimit != 50 || !st.gotFirstBoardFilter.MainBoardOnly {
+		t.Fatalf("store args = %q %d %+v", st.gotFirstBoardTier, st.gotFirstBoardLimit, st.gotFirstBoardFilter)
+	}
+
+	var body domain.FirstBoardPage
+	decodeJSON(t, rec, &body)
+	if body.TradeDate != "2026-12-01" || body.Total != 2 || len(body.Buckets) != 2 {
+		t.Fatalf("unexpected page: %+v", body)
+	}
+	if len(body.Items) != 1 {
+		t.Fatalf("items = %+v", body.Items)
+	}
+	item := body.Items[0]
+	if item.Code != "000831" || item.Name != "中国稀土" || item.Tier != "A" || !item.Pass || item.Quality != 7 {
+		t.Fatalf("unexpected item: %+v", item)
+	}
+	if len(item.Reasons) != 2 {
+		t.Fatalf("reasons = %+v", item.Reasons)
+	}
+}
+
+func TestFirstBoardDefaultsAndEmptyLists(t *testing.T) {
+	st := &fakeStore{}
+	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/firstboard")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if st.gotFirstBoardTier != "" || st.gotFirstBoardLimit != 300 || st.gotFirstBoardFilter.MainBoardOnly {
+		t.Fatalf("store args = %q %d %+v", st.gotFirstBoardTier, st.gotFirstBoardLimit, st.gotFirstBoardFilter)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`"buckets":[]`, `"items":[]`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("body missing %s: %s", want, body)
+		}
+	}
+}
+
+func TestFirstBoardValidation(t *testing.T) {
+	for _, target := range []string{"/api/firstboard?tier=D", "/api/firstboard?limit=0", "/api/firstboard?filter=gem"} {
+		t.Run(target, func(t *testing.T) {
+			st := &fakeStore{}
+			rec := doRequest(t, newTestServer(t, st), http.MethodGet, target)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			if st.gotFirstBoardLimit != 0 {
+				t.Fatal("store should not be called")
+			}
+		})
+	}
+}
+
+func TestTurnWatchEndpoint(t *testing.T) {
+	st := &fakeStore{turnWatch: domain.TurnWatchPage{
+		TradeDate: "2026-12-01",
+		Total:     2,
+		Buckets: []domain.TurnWatchBucket{
+			{Grade: "full", Total: 1, Passed: 1},
+			{Grade: "near", Total: 1, Passed: 0},
+		},
+		Items: []domain.TurnWatchRank{{
+			Rank: 1,
+			TurnWatchSnapshot: domain.TurnWatchSnapshot{
+				Code: "000786", TradeDate: "2026-12-01", Pass: true, Shape: 12, Quality: 9,
+				Score: 169, Close: 15.2, Gain: 0.021, Volx: 2.38, Ext: 0.069,
+				TurnDate: "2026-12-01", DaysSinceTurn: 0,
+				Reasons: []string{"拐头日 2026-12-01"},
+			},
+			Name: "北新建材", Symbol: "sz000786", Industry: "装修建材",
+		}},
+	}}
+	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/turnwatch?grade=FULL&limit=50&filter=main")
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+	}
+	if st.gotTurnWatchGrade != "full" || st.gotTurnWatchLimit != 50 || !st.gotTurnWatchFilter.MainBoardOnly {
+		t.Fatalf("store args = %q %d %+v", st.gotTurnWatchGrade, st.gotTurnWatchLimit, st.gotTurnWatchFilter)
+	}
+
+	var body domain.TurnWatchPage
+	decodeJSON(t, rec, &body)
+	if body.TradeDate != "2026-12-01" || body.Total != 2 || len(body.Buckets) != 2 {
+		t.Fatalf("unexpected page: %+v", body)
+	}
+	if len(body.Items) != 1 {
+		t.Fatalf("items = %+v", body.Items)
+	}
+	item := body.Items[0]
+	if item.Code != "000786" || item.Name != "北新建材" || !item.Pass || item.Shape != 12 || item.Quality != 9 {
+		t.Fatalf("unexpected item: %+v", item)
+	}
+}
+
+func TestTurnWatchDefaultsAndEmptyLists(t *testing.T) {
+	st := &fakeStore{}
+	rec := doRequest(t, newTestServer(t, st), http.MethodGet, "/api/turnwatch")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d", rec.Code)
+	}
+	if st.gotTurnWatchGrade != "" || st.gotTurnWatchLimit != 300 || st.gotTurnWatchFilter.MainBoardOnly {
+		t.Fatalf("store args = %q %d %+v", st.gotTurnWatchGrade, st.gotTurnWatchLimit, st.gotTurnWatchFilter)
+	}
+	body := rec.Body.String()
+	for _, want := range []string{`"buckets":[]`, `"items":[]`} {
+		if !strings.Contains(body, want) {
+			t.Fatalf("body missing %s: %s", want, body)
+		}
+	}
+}
+
+func TestTurnWatchValidation(t *testing.T) {
+	for _, target := range []string{"/api/turnwatch?grade=half", "/api/turnwatch?limit=0", "/api/turnwatch?filter=gem"} {
+		t.Run(target, func(t *testing.T) {
+			st := &fakeStore{}
+			rec := doRequest(t, newTestServer(t, st), http.MethodGet, target)
+			if rec.Code != http.StatusBadRequest {
+				t.Fatalf("status = %d, body = %s", rec.Code, rec.Body.String())
+			}
+			if st.gotTurnWatchLimit != 0 {
+				t.Fatal("store should not be called")
+			}
+		})
 	}
 }
 

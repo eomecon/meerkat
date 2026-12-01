@@ -136,6 +136,8 @@
           <button class="tab" type="button" role="tab" aria-selected="false" data-list="billboard">龙虎榜</button>
           <button class="tab" type="button" role="tab" aria-selected="false" data-list="ranking">指标共振</button>
           <button class="tab" type="button" role="tab" aria-selected="false" data-list="screen">拐点分类</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-list="firstboard">质量首板</button>
+          <button class="tab" type="button" role="tab" aria-selected="false" data-list="turnwatch">拐头观察</button>
         </div>
       </div>
 
@@ -337,6 +339,112 @@
         <div class="screen-foot">
           <span class="muted small" id="screen-info">尚未加载</span>
           <span class="muted small">位置为 60 日区间分位 · 斜率为每日百分比 · 点击代码查看 K 线</span>
+        </div>
+      </section>
+
+      <section class="card rank-card list-panel" id="panel-firstboard" role="tabpanel" aria-label="质量首板" hidden>
+        <div class="card-head">
+          <div>
+            <h2>质量首板</h2>
+            <p class="muted small rank-sub">flytrap 首板算法：首板当日七项质量条件打分，按板块强弱分 A/B/C 三档；小转折需先在首板前 5 日完成探底→拐头→收阳→上涨，未完成者降为 C 档；ST 与北交所默认排除，同行业当日最多保留 2 只。</p>
+            <p class="muted small">仅指标展示，不构成择时依据</p>
+          </div>
+          <div class="screen-controls">
+            <span class="muted small" id="firstboard-date">—</span>
+            <span class="muted small" id="firstboard-filter-hint">全部档位</span>
+          </div>
+        </div>
+
+        <div class="kind-tabs-wrap">
+          <div class="tabs" id="firstboard-tabs" role="tablist" aria-label="档位筛选"></div>
+        </div>
+
+        <div class="table-wrap rank-wrap">
+          <table class="rank-table screen-table">
+            <thead>
+              <tr>
+                <th scope="col" class="rank-col">#</th>
+                <th scope="col">代码</th>
+                <th scope="col">名称</th>
+                <th scope="col" class="col-industry">行业</th>
+                <th scope="col">档位</th>
+                <th scope="col">形态</th>
+                <th scope="col" class="num">拐头</th>
+                <th scope="col" class="num">质量</th>
+                <th scope="col" class="num">收盘价</th>
+                <th scope="col" class="num">量比</th>
+                <th scope="col" class="num">K</th>
+                <th scope="col" class="num">OBV 偏离</th>
+                <th scope="col" class="num">MA20 斜率</th>
+                <th scope="col" class="num">板块涨停</th>
+                <th scope="col" class="num">板块 5 日</th>
+                <th scope="col">理由</th>
+              </tr>
+            </thead>
+            <tbody id="firstboard-rows">
+              <tr>
+                <td class="table-empty" colspan="16">尚未加载</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="screen-foot">
+          <span class="muted small" id="firstboard-info">尚未加载</span>
+          <span class="muted small">A 板块内质量板 · B 板块外个体板 · C 观察板 · 点击代码查看 K 线</span>
+        </div>
+      </section>
+
+      <section class="card rank-card list-panel" id="panel-turnwatch" role="tabpanel" aria-label="拐头观察" hidden>
+        <div class="card-head">
+          <div>
+            <h2>拐头观察</h2>
+            <p class="muted small rank-sub">flytrap 拐头观察算法：最近 5 个交易日内完成探底 → 放量拐头 → 收阳 → 上涨，且近 10 日未涨停；叠加振幅、MA5/MA20 斜率、MACD、KDJ、OBV 与不反复等 9 项质量条件。ST 与北交所默认排除。</p>
+            <p class="muted small">仅指标展示，不构成择时依据</p>
+          </div>
+          <div class="screen-controls">
+            <span class="muted small" id="turnwatch-date">—</span>
+            <span class="muted small" id="turnwatch-filter-hint">全部档位</span>
+          </div>
+        </div>
+
+        <div class="kind-tabs-wrap">
+          <div class="tabs" id="turnwatch-tabs" role="tablist" aria-label="拐头观察档位筛选"></div>
+        </div>
+
+        <div class="table-wrap rank-wrap">
+          <table class="rank-table screen-table">
+            <thead>
+              <tr>
+                <th scope="col" class="rank-col">#</th>
+                <th scope="col">代码</th>
+                <th scope="col">名称</th>
+                <th scope="col" class="col-industry">行业</th>
+                <th scope="col">档位</th>
+                <th scope="col" class="num">形态</th>
+                <th scope="col" class="num">质量</th>
+                <th scope="col" class="num">拐头</th>
+                <th scope="col" class="num">收盘价</th>
+                <th scope="col" class="num">今日</th>
+                <th scope="col" class="num">K</th>
+                <th scope="col" class="num">振幅</th>
+                <th scope="col" class="num">MA20 斜率</th>
+                <th scope="col" class="num">距底</th>
+                <th scope="col">拐头日</th>
+                <th scope="col">理由</th>
+              </tr>
+            </thead>
+            <tbody id="turnwatch-rows">
+              <tr>
+                <td class="table-empty" colspan="16">尚未加载</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div class="screen-foot">
+          <span class="muted small" id="turnwatch-info">尚未加载</span>
+          <span class="muted small">完整 = 形态与质量全部通过 · 有瑕疵 = 形态成立但质量未满分 · 点击代码查看 K 线</span>
         </div>
       </section>
     </section>

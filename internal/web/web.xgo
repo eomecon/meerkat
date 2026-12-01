@@ -36,6 +36,8 @@ type MarketService interface {
 	ListStocks(ctx context.Context, keyword string, page, pageSize int, filter domain.MarketFilter) (domain.StockPage, error)
 	Kline(ctx context.Context, code string, days int) (domain.KlineSeries, error)
 	Screen(ctx context.Context, kind string, turned bool, limit int, filter domain.MarketFilter) (domain.ScreenPage, error)
+	FirstBoard(ctx context.Context, tier string, limit int, filter domain.MarketFilter) (domain.FirstBoardPage, error)
+	TurnWatch(ctx context.Context, grade string, limit int, filter domain.MarketFilter) (domain.TurnWatchPage, error)
 	Billboard(ctx context.Context, northOnly bool, filter domain.MarketFilter) (domain.BillboardPage, error)
 }
 
@@ -71,6 +73,8 @@ func New(market MarketService, logger *slog.Logger, loc *time.Location) (*Server
 	app.Get("/api/stocks", s.handleStocks)
 	app.Get("/api/kline", s.handleKline)
 	app.Get("/api/screen", s.handleScreen)
+	app.Get("/api/firstboard", s.handleFirstBoard)
+	app.Get("/api/turnwatch", s.handleTurnWatch)
 	app.Get("/api/billboard", s.handleBillboard)
 	app.Handle("/api/", func(ctx *yap.Context) {
 		writeError(ctx, http.StatusNotFound, "接口不存在")
@@ -284,6 +288,76 @@ func (s *Server) handleScreen(ctx *yap.Context) {
 	}
 	if data.Buckets == nil {
 		data.Buckets = []domain.ScreenBucket{}
+	}
+	ctx.JSON(http.StatusOK, data)
+}
+
+func (s *Server) handleFirstBoard(ctx *yap.Context) {
+	tier := strings.ToUpper(strings.TrimSpace(ctx.Param("tier")))
+	if tier != "" && tier != "A" && tier != "B" && tier != "C" {
+		writeError(ctx, http.StatusBadRequest, "tier 只支持 A、B、C 或留空")
+		return
+	}
+	limit, err := intParam(ctx, "limit", 300, 1, 2000)
+	if err != nil {
+		writeError(ctx, http.StatusBadRequest, err.Error())
+		return
+	}
+	filter, ok := parseMarketFilter(ctx)
+	if !ok {
+		writeError(ctx, http.StatusBadRequest, "filter 只支持 main 或 all")
+		return
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx.Context(), 12*time.Second)
+	defer cancel()
+
+	data, err := s.market.FirstBoard(reqCtx, tier, limit, filter)
+	if err != nil {
+		s.log.Error("查询质量首板失败", "err", err, "tier", tier)
+		writeError(ctx, http.StatusInternalServerError, "查询质量首板失败")
+		return
+	}
+	if data.Items == nil {
+		data.Items = []domain.FirstBoardRank{}
+	}
+	if data.Buckets == nil {
+		data.Buckets = []domain.FirstBoardBucket{}
+	}
+	ctx.JSON(http.StatusOK, data)
+}
+
+func (s *Server) handleTurnWatch(ctx *yap.Context) {
+	grade := strings.ToLower(strings.TrimSpace(ctx.Param("grade")))
+	if grade != "" && grade != "full" && grade != "near" {
+		writeError(ctx, http.StatusBadRequest, "grade 只支持 full、near 或留空")
+		return
+	}
+	limit, err := intParam(ctx, "limit", 300, 1, 2000)
+	if err != nil {
+		writeError(ctx, http.StatusBadRequest, err.Error())
+		return
+	}
+	filter, ok := parseMarketFilter(ctx)
+	if !ok {
+		writeError(ctx, http.StatusBadRequest, "filter 只支持 main 或 all")
+		return
+	}
+
+	reqCtx, cancel := context.WithTimeout(ctx.Context(), 12*time.Second)
+	defer cancel()
+
+	data, err := s.market.TurnWatch(reqCtx, grade, limit, filter)
+	if err != nil {
+		s.log.Error("查询拐头观察失败", "err", err, "grade", grade)
+		writeError(ctx, http.StatusInternalServerError, "查询拐头观察失败")
+		return
+	}
+	if data.Items == nil {
+		data.Items = []domain.TurnWatchRank{}
+	}
+	if data.Buckets == nil {
+		data.Buckets = []domain.TurnWatchBucket{}
 	}
 	ctx.JSON(http.StatusOK, data)
 }

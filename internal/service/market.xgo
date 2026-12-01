@@ -14,6 +14,8 @@ type MarketRepository interface {
 	ListStocks(ctx context.Context, keyword string, page, pageSize int, filter domain.MarketFilter) (domain.StockPage, error)
 	Kline(ctx context.Context, code string, days int) (domain.KlineSeries, error)
 	Screen(ctx context.Context, kind string, turned bool, limit int, filter domain.MarketFilter) (domain.ScreenPage, error)
+	FirstBoard(ctx context.Context, tier string, limit int, filter domain.MarketFilter) (domain.FirstBoardPage, error)
+	TurnWatch(ctx context.Context, grade string, limit int, filter domain.MarketFilter) (domain.TurnWatchPage, error)
 	Billboard(ctx context.Context, northOnly bool, filter domain.MarketFilter) (domain.BillboardPage, error)
 }
 
@@ -77,6 +79,42 @@ func (m *Market) Screen(ctx context.Context, kind string, turned bool, limit int
 	}
 	if out.Buckets == nil {
 		out.Buckets = []domain.ScreenBucket{}
+	}
+	return out, nil
+}
+
+// FirstBoard 返回质量首板榜；tier 为空时返回全部档位。
+func (m *Market) FirstBoard(ctx context.Context, tier string, limit int, filter domain.MarketFilter) (domain.FirstBoardPage, error) {
+	if limit < 1 || limit > 2000 {
+		limit = 300
+	}
+	out, err := m.repo.FirstBoard(ctx, strings.ToUpper(strings.TrimSpace(tier)), limit, filter)
+	if err != nil {
+		return out, err
+	}
+	if out.Items == nil {
+		out.Items = []domain.FirstBoardRank{}
+	}
+	if out.Buckets == nil {
+		out.Buckets = []domain.FirstBoardBucket{}
+	}
+	return out, nil
+}
+
+// TurnWatch 返回拐头观察榜；grade 为空时返回全部，full/near 按入选状态筛选。
+func (m *Market) TurnWatch(ctx context.Context, grade string, limit int, filter domain.MarketFilter) (domain.TurnWatchPage, error) {
+	if limit < 1 || limit > 2000 {
+		limit = 300
+	}
+	out, err := m.repo.TurnWatch(ctx, strings.ToLower(strings.TrimSpace(grade)), limit, filter)
+	if err != nil {
+		return out, err
+	}
+	if out.Items == nil {
+		out.Items = []domain.TurnWatchRank{}
+	}
+	if out.Buckets == nil {
+		out.Buckets = []domain.TurnWatchBucket{}
 	}
 	return out, nil
 }

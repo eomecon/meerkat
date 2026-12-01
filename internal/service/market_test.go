@@ -30,6 +30,14 @@ func (f *fakeMarketRepo) Screen(context.Context, string, bool, int, domain.Marke
 	return domain.ScreenPage{}, nil
 }
 
+func (f *fakeMarketRepo) FirstBoard(context.Context, string, int, domain.MarketFilter) (domain.FirstBoardPage, error) {
+	return domain.FirstBoardPage{}, nil
+}
+
+func (f *fakeMarketRepo) TurnWatch(context.Context, string, int, domain.MarketFilter) (domain.TurnWatchPage, error) {
+	return domain.TurnWatchPage{}, nil
+}
+
 func (f *fakeMarketRepo) Billboard(context.Context, bool, domain.MarketFilter) (domain.BillboardPage, error) {
 	return domain.BillboardPage{}, nil
 }

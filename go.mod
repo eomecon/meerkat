@@ -17,3 +17,6 @@ require (
 	github.com/qiniu/x v1.16.3 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 )
+
+// 本地联调：firstboard、turnwatch 尚未发布版本，先指向工作区内的 flytrap。
+replace github.com/eomecon/flytrap => ../flytrap

@@ -1,0 +1,230 @@
+package store
+
+import (
+	"context"
+	"fmt"
+
+	surrealdb "github.com/surrealdb/surrealdb.go"
+
+	"github.com/eomecon/meerkat/internal/domain"
+)
+
+const upsertTurnWatchSQL = `
+INSERT INTO turnwatch $rows ON DUPLICATE KEY UPDATE
+  trade_date = $input.trade_date,
+  passed = $input.passed,
+  shape = $input.shape,
+  quality = $input.quality,
+  score = $input.score,
+  close = $input.close,
+  gain = $input.gain,
+  ret20 = $input.ret20,
+  amp20 = $input.amp20,
+  flips = $input.flips,
+  dd = $input.dd,
+  volx = $input.volx,
+  vol_hold = $input.vol_hold,
+  pos = $input.pos,
+  ext = $input.ext,
+  k = $input.k,
+  k_prev = $input.k_prev,
+  d = $input.d,
+  j = $input.j,
+  macd_hist = $input.macd_hist,
+  macd_hist_prev = $input.macd_hist_prev,
+  dif = $input.dif,
+  dif_prev = $input.dif_prev,
+  obv_up = $input.obv_up,
+  ma5 = $input.ma5,
+  ma5_slope = $input.ma5_slope,
+  ma5_slope_prev = $input.ma5_slope_prev,
+  ma20_slope = $input.ma20_slope,
+  turn_date = $input.turn_date,
+  days_since_turn = $input.days_since_turn,
+  reasons = $input.reasons,
+  updated_at = time::now();
+`
+
+const pruneTurnWatchSQL = `DELETE turnwatch WHERE code NOT IN $codes;`
+
+const latestTurnWatchDateSQL = `
+SELECT trade_date FROM turnwatch ORDER BY trade_date DESC LIMIT 1;
+`
+
+const turnWatchMainFilter = `
+  AND ($mainOnly = false OR code IN (
+    SELECT VALUE code FROM stock WHERE ` + mainBoardStockFilter + `
+  ))`
+
+const turnWatchBucketSQL = `
+SELECT IF passed THEN "full" ELSE "near" END AS grade,
+       count() AS total,
+       math::sum(IF passed THEN 1 ELSE 0 END) AS passed
+FROM turnwatch
+WHERE true` + turnWatchMainFilter + `
+GROUP BY grade;
+`
+
+const turnWatchRankSQL = `
+SELECT code, trade_date, passed, shape, quality, score, close, gain, ret20, amp20,
+       flips, dd, volx, vol_hold, pos, ext, k, k_prev, d, j,
+       macd_hist, macd_hist_prev, dif, dif_prev, obv_up,
+       ma5, ma5_slope, ma5_slope_prev, ma20_slope,
+       turn_date, days_since_turn, reasons,
+       (SELECT name, symbol, industry ?? "" AS industry FROM stock WHERE code = $parent.code)[0] AS stock
+FROM turnwatch
+WHERE ($grade = ""
+   OR ($grade = "full" AND passed)
+   OR ($grade = "near" AND !passed))` + turnWatchMainFilter + `
+ORDER BY score DESC, code ASC
+LIMIT $limit;
+`
+
+// UpsertTurnWatches 批量写入拐头观察结果，并清理本次未覆盖的旧记录。
+func (s *Store) UpsertTurnWatches(ctx context.Context, items []domain.TurnWatchSnapshot) error {
+	if len(items) == 0 {
+		return nil
+	}
+
+	const chunkSize = 500
+	for from := 0; from < len(items); from += chunkSize {
+		to := from + chunkSize
+		if to > len(items) {
+			to = len(items)
+		}
+		rows := make([]map[string]any, 0, to-from)
+		for _, item := range items[from:to] {
+			reasons := item.Reasons
+			if reasons == nil {
+				reasons = []string{}
+			}
+			rows = append(rows, map[string]any{
+				"id":              item.Code,
+				"code":            item.Code,
+				"trade_date":      item.TradeDate,
+				"passed":          item.Pass,
+				"shape":           item.Shape,
+				"quality":         item.Quality,
+				"score":           item.Score,
+				"close":           item.Close,
+				"gain":            item.Gain,
+				"ret20":           item.Ret20,
+				"amp20":           item.Amp20,
+				"flips":           item.Flips,
+				"dd":              item.DD,
+				"volx":            item.Volx,
+				"vol_hold":        item.VolHold,
+				"pos":             item.Pos,
+				"ext":             item.Ext,
+				"k":               item.K,
+				"k_prev":          item.KPrev,
+				"d":               item.D,
+				"j":               item.J,
+				"macd_hist":       item.MACDHist,
+				"macd_hist_prev":  item.MACDHistPrev,
+				"dif":             item.DIF,
+				"dif_prev":        item.DIFPrev,
+				"obv_up":          item.OBVUp,
+				"ma5":             item.MA5,
+				"ma5_slope":       item.MA5Slope,
+				"ma5_slope_prev":  item.MA5SlopePrev,
+				"ma20_slope":      item.MA20Slope,
+				"turn_date":       item.TurnDate,
+				"days_since_turn": item.DaysSinceTurn,
+				"reasons":         reasons,
+			})
+		}
+		if _, err := surrealdb.Query[any](ctx, s.db, upsertTurnWatchSQL,
+			map[string]any{"rows": rows}); err != nil {
+			return fmt.Errorf("写入拐头观察失败: %w", err)
+		}
+	}
+
+	codes := make([]string, 0, len(items))
+	for _, item := range items {
+		codes = append(codes, item.Code)
+	}
+	if _, err := surrealdb.Query[any](ctx, s.db, pruneTurnWatchSQL,
+		map[string]any{"codes": codes}); err != nil {
+		return fmt.Errorf("清理过期拐头观察失败: %w", err)
+	}
+	return nil
+}
+
+// TurnWatch 返回拐头观察的计数与明细；grade 为空时返回全部，full/near 按入选状态筛选。
+func (s *Store) TurnWatch(ctx context.Context, grade string, limit int, filter domain.MarketFilter) (domain.TurnWatchPage, error) {
+	out := domain.TurnWatchPage{
+		Buckets: []domain.TurnWatchBucket{},
+		Items:   []domain.TurnWatchRank{},
+	}
+
+	type dateRow struct {
+		TradeDate string `json:"trade_date"`
+	}
+	dateRes, err := surrealdb.Query[[]dateRow](ctx, s.db, latestTurnWatchDateSQL, nil)
+	if err != nil {
+		return out, fmt.Errorf("查询拐头观察交易日失败: %w", err)
+	}
+	if len(*dateRes) > 0 && len((*dateRes)[0].Result) > 0 {
+		out.TradeDate = (*dateRes)[0].Result[0].TradeDate
+	}
+
+	type bucketRow struct {
+		Grade  string `json:"grade"`
+		Total  int    `json:"total"`
+		Passed int    `json:"passed"`
+	}
+	bucketRes, err := surrealdb.Query[[]bucketRow](ctx, s.db, turnWatchBucketSQL,
+		map[string]any{"mainOnly": filter.MainBoardOnly})
+	if err != nil {
+		return out, fmt.Errorf("统计拐头观察失败: %w", err)
+	}
+	if len(*bucketRes) > 0 {
+		for _, row := range (*bucketRes)[0].Result {
+			out.Buckets = append(out.Buckets, domain.TurnWatchBucket{
+				Grade:  row.Grade,
+				Total:  row.Total,
+				Passed: row.Passed,
+			})
+			out.Total += row.Total
+		}
+	}
+
+	type rankRow struct {
+		domain.TurnWatchSnapshot
+		Passed bool `json:"passed"`
+		Stock  *struct {
+			Name     string `json:"name"`
+			Symbol   string `json:"symbol"`
+			Industry string `json:"industry"`
+		} `json:"stock"`
+	}
+	res, err := surrealdb.Query[[]rankRow](ctx, s.db, turnWatchRankSQL,
+		map[string]any{"grade": grade, "limit": limit, "mainOnly": filter.MainBoardOnly})
+	if err != nil {
+		return out, fmt.Errorf("查询拐头观察失败: %w", err)
+	}
+	if len(*res) == 0 {
+		return out, nil
+	}
+	for i, row := range (*res)[0].Result {
+		item := domain.TurnWatchRank{
+			Rank:              i + 1,
+			TurnWatchSnapshot: row.TurnWatchSnapshot,
+		}
+		item.Pass = row.Passed
+		if row.Stock != nil {
+			item.Name = row.Stock.Name
+			item.Symbol = row.Stock.Symbol
+			item.Industry = row.Stock.Industry
+		}
+		if item.Name == "" {
+			item.Name = item.Code
+		}
+		if item.Reasons == nil {
+			item.Reasons = []string{}
+		}
+		out.Items = append(out.Items, item)
+	}
+	return out, nil
+}

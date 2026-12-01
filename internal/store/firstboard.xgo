@@ -1,0 +1,255 @@
+package store
+
+import (
+	"context"
+	"fmt"
+
+	surrealdb "github.com/surrealdb/surrealdb.go"
+
+	"github.com/eomecon/meerkat/internal/domain"
+)
+
+const upsertFirstBoardSQL = `
+INSERT INTO firstboard $rows ON DUPLICATE KEY UPDATE
+  trade_date = $input.trade_date,
+  tier = $input.tier,
+  quality = $input.quality,
+  pattern = $input.pattern,
+  passed = $input.passed,
+  score = $input.score,
+  close = $input.close,
+  board_gain = $input.board_gain,
+  ret20 = $input.ret20,
+  amp20 = $input.amp20,
+  flips = $input.flips,
+  vol_ratio = $input.vol_ratio,
+  vol_ratio_prev = $input.vol_ratio_prev,
+  macd_hist = $input.macd_hist,
+  macd_hist_prev = $input.macd_hist_prev,
+  dif = $input.dif,
+  dif_prev = $input.dif_prev,
+  k = $input.k,
+  d = $input.d,
+  j = $input.j,
+  j_prev = $input.j_prev,
+  obv_dev = $input.obv_dev,
+  obv_dev_prev = $input.obv_dev_prev,
+  ma5_slope = $input.ma5_slope,
+  ma5_slope_prev = $input.ma5_slope_prev,
+  ma20_slope = $input.ma20_slope,
+  turn = $input.turn,
+  turn_volx = $input.turn_volx,
+  turn_pos = $input.turn_pos,
+  turn_ext = $input.turn_ext,
+  sector_limit_ups = $input.sector_limit_ups,
+  sector_momentum5 = $input.sector_momentum5,
+  sector_breadth = $input.sector_breadth,
+  reasons = $input.reasons,
+  updated_at = time::now();
+`
+
+const pruneFirstBoardSQL = `DELETE firstboard WHERE code NOT IN $codes;`
+
+const latestFirstBoardDateSQL = `
+SELECT trade_date FROM firstboard ORDER BY trade_date DESC LIMIT 1;
+`
+
+const firstBoardMainFilter = `
+  AND ($mainOnly = false OR code IN (
+    SELECT VALUE code FROM stock WHERE ` + mainBoardStockFilter + `
+  ))`
+
+const firstBoardBucketSQL = `
+SELECT tier, count() AS total, math::sum(IF passed THEN 1 ELSE 0 END) AS passed
+FROM firstboard
+WHERE true` + firstBoardMainFilter + `
+GROUP BY tier;
+`
+
+const firstBoardRankSQL = `
+SELECT code, trade_date, tier, quality, pattern, passed, score, close, board_gain,
+       ret20, amp20, flips, vol_ratio, vol_ratio_prev, macd_hist, macd_hist_prev,
+       dif, dif_prev, k, d, j, j_prev, obv_dev, obv_dev_prev,
+       ma5_slope, ma5_slope_prev, ma20_slope,
+       turn, turn_volx, turn_pos, turn_ext,
+       sector_limit_ups, sector_momentum5, sector_breadth, reasons,
+       (SELECT name, symbol, industry ?? "" AS industry FROM stock WHERE code = $parent.code)[0] AS stock
+FROM firstboard
+WHERE ($tier = "" OR tier = $tier)` + firstBoardMainFilter + `
+ORDER BY score DESC, code ASC
+LIMIT $limit;
+`
+
+const stockIndustrySQL = `SELECT code, industry ?? "" AS industry FROM stock;`
+
+// LoadStockIndustries 返回 code -> industry，用于首板板块统计。
+func (s *Store) LoadStockIndustries(ctx context.Context) (map[string]string, error) {
+	type row struct {
+		Code     string `json:"code"`
+		Industry string `json:"industry"`
+	}
+	res, err := surrealdb.Query[[]row](ctx, s.db, stockIndustrySQL, nil)
+	if err != nil {
+		return nil, fmt.Errorf("查询股票行业失败: %w", err)
+	}
+	out := make(map[string]string)
+	if len(*res) == 0 {
+		return out, nil
+	}
+	for _, r := range (*res)[0].Result {
+		out[r.Code] = r.Industry
+	}
+	return out, nil
+}
+
+// UpsertFirstBoards 批量写入质量首板结果，并清理本次未覆盖的旧记录。
+func (s *Store) UpsertFirstBoards(ctx context.Context, items []domain.FirstBoardSnapshot) error {
+	if len(items) == 0 {
+		return nil
+	}
+
+	const chunkSize = 500
+	for from := 0; from < len(items); from += chunkSize {
+		to := from + chunkSize
+		if to > len(items) {
+			to = len(items)
+		}
+		rows := make([]map[string]any, 0, to-from)
+		for _, item := range items[from:to] {
+			reasons := item.Reasons
+			if reasons == nil {
+				reasons = []string{}
+			}
+			rows = append(rows, map[string]any{
+				"id":                item.Code,
+				"code":              item.Code,
+				"trade_date":        item.TradeDate,
+				"tier":              item.Tier,
+				"quality":           item.Quality,
+				"pattern":           item.Pattern,
+				"passed":            item.Pass,
+				"score":             item.Score,
+				"close":             item.Close,
+				"board_gain":        item.BoardGain,
+				"ret20":             item.Ret20,
+				"amp20":             item.Amp20,
+				"flips":             item.Flips,
+				"vol_ratio":         item.VolRatio,
+				"vol_ratio_prev":    item.VolRatioPrev,
+				"macd_hist":         item.MACDHist,
+				"macd_hist_prev":    item.MACDHistPrev,
+				"dif":               item.DIF,
+				"dif_prev":          item.DIFPrev,
+				"k":                 item.K,
+				"d":                 item.D,
+				"j":                 item.J,
+				"j_prev":            item.JPrev,
+				"obv_dev":           item.OBVDev,
+				"obv_dev_prev":      item.OBVDevPrev,
+				"ma5_slope":         item.MA5Slope,
+				"ma5_slope_prev":    item.MA5SlopePrev,
+				"ma20_slope":        item.MA20Slope,
+				"turn":              item.Turn,
+				"turn_volx":         item.TurnVolx,
+				"turn_pos":          item.TurnPos,
+				"turn_ext":          item.TurnExt,
+				"sector_limit_ups":  item.SectorLimitUps,
+				"sector_momentum5":  item.SectorMomentum5,
+				"sector_breadth":    item.SectorBreadth,
+				"reasons":           reasons,
+			})
+		}
+		if _, err := surrealdb.Query[any](ctx, s.db, upsertFirstBoardSQL,
+			map[string]any{"rows": rows}); err != nil {
+			return fmt.Errorf("写入质量首板失败: %w", err)
+		}
+	}
+
+	codes := make([]string, 0, len(items))
+	for _, item := range items {
+		codes = append(codes, item.Code)
+	}
+	if _, err := surrealdb.Query[any](ctx, s.db, pruneFirstBoardSQL,
+		map[string]any{"codes": codes}); err != nil {
+		return fmt.Errorf("清理过期质量首板失败: %w", err)
+	}
+	return nil
+}
+
+// FirstBoard 返回质量首板的计数与明细；tier 为空时返回全部档位。
+func (s *Store) FirstBoard(ctx context.Context, tier string, limit int, filter domain.MarketFilter) (domain.FirstBoardPage, error) {
+	out := domain.FirstBoardPage{
+		Buckets: []domain.FirstBoardBucket{},
+		Items:   []domain.FirstBoardRank{},
+	}
+
+	type dateRow struct {
+		TradeDate string `json:"trade_date"`
+	}
+	dateRes, err := surrealdb.Query[[]dateRow](ctx, s.db, latestFirstBoardDateSQL, nil)
+	if err != nil {
+		return out, fmt.Errorf("查询质量首板交易日失败: %w", err)
+	}
+	if len(*dateRes) > 0 && len((*dateRes)[0].Result) > 0 {
+		out.TradeDate = (*dateRes)[0].Result[0].TradeDate
+	}
+
+	type bucketRow struct {
+		Tier   string `json:"tier"`
+		Total  int    `json:"total"`
+		Passed int    `json:"passed"`
+	}
+	bucketRes, err := surrealdb.Query[[]bucketRow](ctx, s.db, firstBoardBucketSQL,
+		map[string]any{"mainOnly": filter.MainBoardOnly})
+	if err != nil {
+		return out, fmt.Errorf("统计质量首板失败: %w", err)
+	}
+	if len(*bucketRes) > 0 {
+		for _, row := range (*bucketRes)[0].Result {
+			out.Buckets = append(out.Buckets, domain.FirstBoardBucket{
+				Tier:   row.Tier,
+				Total:  row.Total,
+				Passed: row.Passed,
+			})
+			out.Total += row.Total
+		}
+	}
+
+	type rankRow struct {
+		domain.FirstBoardSnapshot
+		Passed bool `json:"passed"`
+		Stock  *struct {
+			Name     string `json:"name"`
+			Symbol   string `json:"symbol"`
+			Industry string `json:"industry"`
+		} `json:"stock"`
+	}
+	res, err := surrealdb.Query[[]rankRow](ctx, s.db, firstBoardRankSQL,
+		map[string]any{"tier": tier, "limit": limit, "mainOnly": filter.MainBoardOnly})
+	if err != nil {
+		return out, fmt.Errorf("查询质量首板失败: %w", err)
+	}
+	if len(*res) == 0 {
+		return out, nil
+	}
+	for i, row := range (*res)[0].Result {
+		item := domain.FirstBoardRank{
+			Rank:               i + 1,
+			FirstBoardSnapshot: row.FirstBoardSnapshot,
+		}
+		item.Pass = row.Passed
+		if row.Stock != nil {
+			item.Name = row.Stock.Name
+			item.Symbol = row.Stock.Symbol
+			item.Industry = row.Stock.Industry
+		}
+		if item.Name == "" {
+			item.Name = item.Code
+		}
+		if item.Reasons == nil {
+			item.Reasons = []string{}
+		}
+		out.Items = append(out.Items, item)
+	}
+	return out, nil
+}

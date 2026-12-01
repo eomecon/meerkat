@@ -256,6 +256,136 @@ type ScreenPage struct {
 	Items     []ScreenRank   `json:"items"`
 }
 
+// FirstBoardSnapshot 是待写入 firstboard 表的一条质量首板结果。
+type FirstBoardSnapshot struct {
+	Code            string   `json:"code"`
+	TradeDate       string   `json:"trade_date"`
+	Tier            string   `json:"tier"`
+	Quality         int      `json:"quality"`
+	Pattern         string   `json:"pattern"`
+	Pass            bool     `json:"pass"`
+	Score           float64  `json:"score"`
+	Close           float64  `json:"close"`
+	BoardGain       float64  `json:"board_gain"`
+	Ret20           float64  `json:"ret20"`
+	Amp20           float64  `json:"amp20"`
+	Flips           int      `json:"flips"`
+	VolRatio        float64  `json:"vol_ratio"`
+	VolRatioPrev    float64  `json:"vol_ratio_prev"`
+	MACDHist        float64  `json:"macd_hist"`
+	MACDHistPrev    float64  `json:"macd_hist_prev"`
+	DIF             float64  `json:"dif"`
+	DIFPrev         float64  `json:"dif_prev"`
+	K               float64  `json:"k"`
+	D               float64  `json:"d"`
+	J               float64  `json:"j"`
+	JPrev           float64  `json:"j_prev"`
+	OBVDev          float64  `json:"obv_dev"`
+	OBVDevPrev      float64  `json:"obv_dev_prev"`
+	MA5Slope        float64  `json:"ma5_slope"`
+	MA5SlopePrev    float64  `json:"ma5_slope_prev"`
+	MA20Slope       float64  `json:"ma20_slope"`
+	Turn            bool     `json:"turn"`
+	TurnVolx        float64  `json:"turn_volx"`
+	TurnPos         float64  `json:"turn_pos"`
+	TurnExt         float64  `json:"turn_ext"`
+	SectorLimitUps  int      `json:"sector_limit_ups"`
+	SectorMomentum5 float64  `json:"sector_momentum5"`
+	SectorBreadth   float64  `json:"sector_breadth"`
+	Reasons         []string `json:"reasons"`
+}
+
+// FirstBoardRank 是质量首板榜中的一条结果。
+type FirstBoardRank struct {
+	Rank int `json:"rank"`
+	FirstBoardSnapshot
+	Name     string `json:"name"`
+	Symbol   string `json:"symbol"`
+	Industry string `json:"industry"`
+}
+
+// FirstBoardBucket 是按档位汇总的首板计数。
+type FirstBoardBucket struct {
+	Tier   string `json:"tier"`
+	Total  int    `json:"total"`
+	Passed int    `json:"passed"`
+}
+
+// FirstBoardPage 是质量首板榜所需的数据。
+type FirstBoardPage struct {
+	TradeDate string             `json:"trade_date"`
+	Total     int                `json:"total"`
+	Buckets   []FirstBoardBucket `json:"buckets"`
+	Items     []FirstBoardRank   `json:"items"`
+}
+
+// TurnWatchSnapshot 是待写入 turnwatch 表的一条“拐头观察”结果。
+type TurnWatchSnapshot struct {
+	Code          string   `json:"code"`
+	TradeDate     string   `json:"trade_date"`
+	Pass          bool     `json:"pass"`
+	Shape         int      `json:"shape"`
+	Quality       int      `json:"quality"`
+	Score         float64  `json:"score"`
+	Close         float64  `json:"close"`
+	Gain          float64  `json:"gain"`
+	Ret20         float64  `json:"ret20"`
+	Amp20         float64  `json:"amp20"`
+	Flips         int      `json:"flips"`
+	DD            float64  `json:"dd"`
+	Volx          float64  `json:"volx"`
+	VolHold       float64  `json:"vol_hold"`
+	Pos           float64  `json:"pos"`
+	Ext           float64  `json:"ext"`
+	K             float64  `json:"k"`
+	KPrev         float64  `json:"k_prev"`
+	D             float64  `json:"d"`
+	J             float64  `json:"j"`
+	MACDHist      float64  `json:"macd_hist"`
+	MACDHistPrev  float64  `json:"macd_hist_prev"`
+	DIF           float64  `json:"dif"`
+	DIFPrev       float64  `json:"dif_prev"`
+	OBVUp         bool     `json:"obv_up"`
+	MA5           float64  `json:"ma5"`
+	MA5Slope      float64  `json:"ma5_slope"`
+	MA5SlopePrev  float64  `json:"ma5_slope_prev"`
+	MA20Slope     float64  `json:"ma20_slope"`
+	TurnDate      string   `json:"turn_date"`
+	DaysSinceTurn int      `json:"days_since_turn"`
+	Reasons       []string `json:"reasons"`
+}
+
+// TurnWatchRank 是拐头观察榜中的一条结果。
+type TurnWatchRank struct {
+	Rank int `json:"rank"`
+	TurnWatchSnapshot
+	Name     string `json:"name"`
+	Symbol   string `json:"symbol"`
+	Industry string `json:"industry"`
+}
+
+// TurnWatchBucket 是按入选状态汇总的拐头观察计数。
+type TurnWatchBucket struct {
+	Grade  string `json:"grade"`
+	Total  int    `json:"total"`
+	Passed int    `json:"passed"`
+}
+
+// TurnWatchPage 是拐头观察榜所需的数据。
+type TurnWatchPage struct {
+	TradeDate string            `json:"trade_date"`
+	Total     int               `json:"total"`
+	Buckets   []TurnWatchBucket `json:"buckets"`
+	Items     []TurnWatchRank   `json:"items"`
+}
+
+// SectorEnv 是个股首板当日所属行业的资金环境。
+type SectorEnv struct {
+	LimitUps  int
+	Momentum5 float64
+	Breadth   float64
+}
+
 // BillboardSeat 是龙虎榜中的一档买卖席位。
 type BillboardSeat struct {
 	Side       string  `json:"side"`

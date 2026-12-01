@@ -4,6 +4,8 @@ const API = {
   overview: '/api/overview',
   stocks: '/api/stocks',
   screen: '/api/screen',
+  firstboard: '/api/firstboard',
+  turnwatch: '/api/turnwatch',
   billboard: '/api/billboard',
 };
 
@@ -36,5 +38,21 @@ export class MarketModel {
     if (mainOnly) params.set('filter', 'main');
     params.set('limit', String(limit));
     return api(API.screen + '?' + params.toString());
+  }
+
+  firstboard({ tier = '', limit = 300, mainOnly = false } = {}) {
+    const params = new URLSearchParams();
+    if (tier) params.set('tier', tier);
+    if (mainOnly) params.set('filter', 'main');
+    params.set('limit', String(limit));
+    return api(API.firstboard + '?' + params.toString());
+  }
+
+  turnwatch({ grade = '', limit = 300, mainOnly = false } = {}) {
+    const params = new URLSearchParams();
+    if (grade) params.set('grade', grade);
+    if (mainOnly) params.set('filter', 'main');
+    params.set('limit', String(limit));
+    return api(API.turnwatch + '?' + params.toString());
   }
 }

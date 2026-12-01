@@ -49,6 +49,8 @@ type Summary struct {
 	Classified int
 	Signals    int
 	Screens    int
+	FirstBoards int
+	TurnWatches int
 	Billboards int
 	Duration   time.Duration
 }
@@ -72,8 +74,11 @@ type SyncRepository interface {
 	SaveState(ctx context.Context, state domain.SyncState) error
 	LoadSignalBars(ctx context.Context, days int) (map[string][]domain.KlinePoint, error)
 	LoadStockNames(ctx context.Context) (map[string]string, error)
+	LoadStockIndustries(ctx context.Context) (map[string]string, error)
 	UpsertSignals(ctx context.Context, items []domain.SignalSnapshot) error
 	UpsertScreens(ctx context.Context, items []domain.ScreenSnapshot) error
+	UpsertFirstBoards(ctx context.Context, items []domain.FirstBoardSnapshot) error
+	UpsertTurnWatches(ctx context.Context, items []domain.TurnWatchSnapshot) error
 	ReplaceBillboards(ctx context.Context, day domain.BillboardDay) error
 }
 
@@ -213,7 +218,7 @@ func (s *Sync) Run(ctx context.Context, opts Options) (Summary, error) {
 	}
 
 	if ctx.Err() == nil && len(opts.Codes) == 0 && opts.Limit == 0 {
-		sum.Signals, sum.Screens = s.refreshDerived(ctx)
+		sum.Signals, sum.Screens, sum.FirstBoards, sum.TurnWatches = s.refreshDerived(ctx)
 		sum.Billboards = s.refreshBillboards(ctx)
 	}
 
@@ -278,23 +283,23 @@ func (s *Sync) RefreshBillboards(ctx context.Context) (domain.BillboardDay, erro
 	return day, nil
 }
 
-// RefreshDerived 基于已入库的 K 线重算共振信号与拐点分类。
-func (s *Sync) RefreshDerived(ctx context.Context) (int, int) {
+// RefreshDerived 基于已入库的 K 线重算共振信号、拐点分类、质量首板与拐头观察。
+func (s *Sync) RefreshDerived(ctx context.Context) (int, int, int, int) {
 	return s.refreshDerived(ctx)
 }
 
-// refreshDerived 基于入库后的全市场最近 K 线重算共振信号与拐点分类；
+// refreshDerived 基于入库后的全市场最近 K 线重算共振信号、拐点分类、质量首板与拐头观察；
 // 失败时保留已有结果，不影响日 K 同步。
-func (s *Sync) refreshDerived(ctx context.Context) (int, int) {
-	s.logger.Info("刷新共振信号与拐点分类")
+func (s *Sync) refreshDerived(ctx context.Context) (int, int, int, int) {
+	s.logger.Info("刷新共振信号、拐点分类、质量首板与拐头观察")
 	series, err := s.repo.LoadSignalBars(ctx, analysis.SignalWindow)
 	if err != nil {
 		s.logger.Warn("读取信号 K 线失败，保留已有结果", "err", err)
-		return 0, 0
+		return 0, 0, 0, 0
 	}
 	if len(series) == 0 {
 		s.logger.Warn("没有可用于计算的 K 线")
-		return 0, 0
+		return 0, 0, 0, 0
 	}
 
 	names, err := s.repo.LoadStockNames(ctx)
@@ -348,7 +353,169 @@ func (s *Sync) refreshDerived(ctx context.Context) (int, int) {
 			s.logger.Info("拐点分类已更新", "count", screenCount)
 		}
 	}
-	return signalCount, screenCount
+
+	firstBoardCount := 0
+	if boards := s.firstBoards(ctx, series, names); len(boards) > 0 {
+		if err := s.repo.UpsertFirstBoards(ctx, boards); err != nil {
+			s.logger.Warn("质量首板写入失败，保留已有结果", "err", err)
+		} else {
+			firstBoardCount = len(boards)
+			s.logger.Info("质量首板已更新", "count", firstBoardCount)
+		}
+	}
+
+	turnWatchCount := 0
+	if watches := s.turnWatches(series, names); len(watches) > 0 {
+		if err := s.repo.UpsertTurnWatches(ctx, watches); err != nil {
+			s.logger.Warn("拐头观察写入失败，保留已有结果", "err", err)
+		} else {
+			turnWatchCount = len(watches)
+			s.logger.Info("拐头观察已更新", "count", turnWatchCount)
+		}
+	}
+	return signalCount, screenCount, firstBoardCount, turnWatchCount
+}
+
+// turnWatches 只取最新交易日有 K 线的个股，交给 flytrap 的拐头观察算法。
+func (s *Sync) turnWatches(series map[string][]domain.KlinePoint, names map[string]string) []domain.TurnWatchSnapshot {
+	latest := latestSeriesDate(series)
+	if latest == "" {
+		return nil
+	}
+
+	inputs := make([]analysis.TurnWatchInput, 0, len(series))
+	for code, bars := range series {
+		if len(bars) == 0 || bars[len(bars)-1].Date != latest {
+			continue
+		}
+		inputs = append(inputs, analysis.TurnWatchInput{
+			Code:  code,
+			Name:  names[code],
+			Items: bars,
+		})
+	}
+	if len(inputs) == 0 {
+		return nil
+	}
+	return analysis.TurnWatches(inputs)
+}
+
+// firstBoards 汇总最新交易日的行业环境，再交给 flytrap 的质量首板算法。
+func (s *Sync) firstBoards(ctx context.Context, series map[string][]domain.KlinePoint, names map[string]string) []domain.FirstBoardSnapshot {
+	latest := latestSeriesDate(series)
+	if latest == "" {
+		return nil
+	}
+
+	industries, err := s.repo.LoadStockIndustries(ctx)
+	if err != nil {
+		s.logger.Warn("读取股票行业失败，按未知行业处理", "err", err)
+		industries = map[string]string{}
+	}
+	sectors := buildSectors(series, names, industries, latest)
+
+	inputs := make([]analysis.FirstBoardInput, 0, len(series))
+	for code, bars := range series {
+		if len(bars) == 0 || bars[len(bars)-1].Date != latest {
+			continue
+		}
+		industry := industries[code]
+		if industry == "" {
+			industry = "未知"
+		}
+		inputs = append(inputs, analysis.FirstBoardInput{
+			Code:     code,
+			Name:     names[code],
+			Industry: industry,
+			Items:    bars,
+			Sector:   sectors[industry],
+		})
+	}
+	if len(inputs) == 0 {
+		return nil
+	}
+	return analysis.FirstBoards(inputs)
+}
+
+func latestSeriesDate(series map[string][]domain.KlinePoint) string {
+	latest := ""
+	for _, bars := range series {
+		if len(bars) == 0 {
+			continue
+		}
+		if d := bars[len(bars)-1].Date; d > latest {
+			latest = d
+		}
+	}
+	return latest
+}
+
+type sectorAgg struct {
+	total    int
+	limitUps int
+	above    int
+	ret5Sum  float64
+	ret5N    int
+}
+
+// buildSectors 按行业统计涨停家数、站上 MA20 比例和等权 5 日涨幅。
+func buildSectors(series map[string][]domain.KlinePoint, names, industries map[string]string, latest string) map[string]domain.SectorEnv {
+	aggs := map[string]*sectorAgg{}
+	for code, bars := range series {
+		n := len(bars)
+		if n == 0 || bars[n-1].Date != latest {
+			continue
+		}
+		industry := industries[code]
+		if industry == "" {
+			industry = "未知"
+		}
+		agg := aggs[industry]
+		if agg == nil {
+			agg = &sectorAgg{}
+			aggs[industry] = agg
+		}
+		agg.total++
+
+		last := bars[n-1]
+		if n >= 2 && bars[n-2].Close > 0 {
+			if last.Close/bars[n-2].Close-1 >= analysis.BoardGain(code, names[code])-0.003 &&
+				last.Close >= last.High*0.9995 {
+				agg.limitUps++
+			}
+		}
+		if n >= 6 && bars[n-6].Close > 0 {
+			agg.ret5Sum += last.Close/bars[n-6].Close - 1
+			agg.ret5N++
+		}
+		if n >= 20 && last.Close > meanClose(bars[n-20:]) {
+			agg.above++
+		}
+	}
+
+	out := make(map[string]domain.SectorEnv, len(aggs))
+	for industry, agg := range aggs {
+		env := domain.SectorEnv{LimitUps: agg.limitUps}
+		if agg.total > 0 {
+			env.Breadth = float64(agg.above) / float64(agg.total)
+		}
+		if agg.ret5N > 0 {
+			env.Momentum5 = agg.ret5Sum / float64(agg.ret5N)
+		}
+		out[industry] = env
+	}
+	return out
+}
+
+func meanClose(bars []domain.KlinePoint) float64 {
+	if len(bars) == 0 {
+		return 0
+	}
+	sum := 0.0
+	for _, b := range bars {
+		sum += b.Close
+	}
+	return sum / float64(len(bars))
 }
 
 func applyClassifications(stocks []domain.Stock, items []domain.StockClassification) []domain.Stock {

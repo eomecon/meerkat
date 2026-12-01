@@ -3,9 +3,11 @@ package analysis
 import (
 	"time"
 
+	"github.com/eomecon/flytrap/firstboard"
 	"github.com/eomecon/flytrap/market"
 	"github.com/eomecon/flytrap/resonance"
 	screener "github.com/eomecon/flytrap/screen"
+	"github.com/eomecon/flytrap/turnwatch"
 
 	"github.com/eomecon/meerkat/internal/domain"
 )
@@ -62,6 +64,162 @@ func Resonance(items []domain.KlinePoint) *domain.Signal {
 		StopLoss:  r.StopLoss,
 		Votes:     votes,
 	}
+}
+
+// FirstBoardInput 是质量首板所需的个股行情与所属行业环境。
+type FirstBoardInput struct {
+	Code     string
+	Name     string
+	Industry string
+	Items    []domain.KlinePoint
+	Sector   domain.SectorEnv
+}
+
+// FirstBoards 调用 flytrap 的质量首板算法，返回 A/B/C 三档结果。
+func FirstBoards(inputs []FirstBoardInput) []domain.FirstBoardSnapshot {
+	if len(inputs) == 0 {
+		return nil
+	}
+
+	fbInputs := make([]firstboard.Input, 0, len(inputs))
+	sectors := make(map[string]domain.SectorEnv, len(inputs))
+	for _, in := range inputs {
+		fbInputs = append(fbInputs, firstboard.Input{
+			Code:     in.Code,
+			Name:     in.Name,
+			Industry: in.Industry,
+			Candles:  candlesFrom(in.Items),
+			Sector: firstboard.Sector{
+				LimitUps:  in.Sector.LimitUps,
+				Momentum5: in.Sector.Momentum5,
+				Breadth:   in.Sector.Breadth,
+			},
+		})
+		sectors[in.Code] = in.Sector
+	}
+
+	out := make([]domain.FirstBoardSnapshot, 0, len(inputs))
+	for _, r := range firstboard.Screen(fbInputs, firstboard.DefaultConfig()) {
+		if !r.IsFirstBoard || r.Tier == firstboard.TierNone {
+			continue
+		}
+		f, sec := r.Features, sectors[r.Code]
+		reasons := r.Reasons
+		if reasons == nil {
+			reasons = []string{}
+		}
+		out = append(out, domain.FirstBoardSnapshot{
+			Code:            r.Code,
+			TradeDate:       r.Date,
+			Tier:            r.Tier.String(),
+			Quality:         r.Quality,
+			Pattern:         r.Pattern.String(),
+			Pass:            r.Pass,
+			Score:           r.Score,
+			Close:           f.Close,
+			BoardGain:       f.BoardGain,
+			Ret20:           f.Ret20,
+			Amp20:           f.Amp20,
+			Flips:           f.Flips,
+			VolRatio:        f.VolRatio,
+			VolRatioPrev:    f.VolRatioPrev,
+			MACDHist:        f.MACDHist,
+			MACDHistPrev:    f.MACDHistPrev,
+			DIF:             f.DIF,
+			DIFPrev:         f.DIFPrev,
+			K:               f.K,
+			D:               f.D,
+			J:               f.J,
+			JPrev:           f.JPrev,
+			OBVDev:          f.OBVDev,
+			OBVDevPrev:      f.OBVDevPrev,
+			MA5Slope:        f.MA5Slope,
+			MA5SlopePrev:    f.MA5SlopePrev,
+			MA20Slope:       f.MA20Slope,
+			Turn:            f.TurnOK,
+			TurnVolx:        f.TurnVolx,
+			TurnPos:         f.TurnPos,
+			TurnExt:         f.TurnExt,
+			SectorLimitUps:  sec.LimitUps,
+			SectorMomentum5: sec.Momentum5,
+			SectorBreadth:   sec.Breadth,
+			Reasons:         reasons,
+		})
+	}
+	return out
+}
+
+// TurnWatchInput 是拐头观察所需的个股行情。
+type TurnWatchInput struct {
+	Code  string
+	Name  string
+	Items []domain.KlinePoint
+}
+
+// TurnWatches 调用 flytrap 的拐头观察算法，返回形态成立的个股，Pass 区分是否入选。
+func TurnWatches(inputs []TurnWatchInput) []domain.TurnWatchSnapshot {
+	if len(inputs) == 0 {
+		return nil
+	}
+
+	twInputs := make([]turnwatch.Input, 0, len(inputs))
+	for _, in := range inputs {
+		twInputs = append(twInputs, turnwatch.Input{
+			Code:    in.Code,
+			Name:    in.Name,
+			Candles: candlesFrom(in.Items),
+		})
+	}
+
+	results := turnwatch.Screen(twInputs, turnwatch.DefaultConfig())
+	out := make([]domain.TurnWatchSnapshot, 0, len(results))
+	for _, r := range results {
+		f := r.Features
+		reasons := r.Reasons
+		if reasons == nil {
+			reasons = []string{}
+		}
+		out = append(out, domain.TurnWatchSnapshot{
+			Code:          r.Code,
+			TradeDate:     r.Date,
+			Pass:          r.Pass,
+			Shape:         f.Shape,
+			Quality:       f.Quality,
+			Score:         r.Score,
+			Close:         f.Close,
+			Gain:          f.Gain,
+			Ret20:         f.Ret20,
+			Amp20:         f.Amp20,
+			Flips:         f.Flips,
+			DD:            f.DD,
+			Volx:          f.Volx,
+			VolHold:       f.VolHold,
+			Pos:           f.Pos,
+			Ext:           f.Ext,
+			K:             f.K,
+			KPrev:         f.KPrev,
+			D:             f.D,
+			J:             f.J,
+			MACDHist:      f.MACDHist,
+			MACDHistPrev:  f.MACDHistPrev,
+			DIF:           f.DIF,
+			DIFPrev:       f.DIFPrev,
+			OBVUp:         f.OBVUp,
+			MA5:           f.MA5,
+			MA5Slope:      f.MA5Slope,
+			MA5SlopePrev:  f.MA5SlopePrev,
+			MA20Slope:     f.MA20Slope,
+			TurnDate:      f.TurnDate,
+			DaysSinceTurn: f.DaysSinceTurn,
+			Reasons:       reasons,
+		})
+	}
+	return out
+}
+
+// BoardGain 转发 flytrap 的涨停幅度计算，供板块统计使用。
+func BoardGain(code, name string) float64 {
+	return firstboard.BoardGain(code, name)
 }
 
 // Screen 调用 flytrap 的拐点分类算法，返回最新一根 K 线的分类结果。

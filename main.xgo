@@ -201,8 +201,8 @@ func newDeriveCmd() *cobra.Command {
 			defer repo.Close(context.Background())
 
 			syncSvc := service.NewSync(repo, source.NewClient(cfg.Timeout, cfg.RateLimit), logger, loc)
-			signals, screens := syncSvc.RefreshDerived(ctx)
-			logger.Info("重算完成", "signals", signals, "screens", screens)
+			signals, screens, boards, watches := syncSvc.RefreshDerived(ctx)
+			logger.Info("重算完成", "signals", signals, "screens", screens, "firstboards", boards, "turnwatches", watches)
 			return nil
 		},
 	}
