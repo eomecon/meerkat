@@ -279,6 +279,7 @@ export class DashboardPresenter {
 
     const seq = ++this.state.turnwatchSeq;
     try {
+      // latest_date 由 /api/turnwatch 服务端直接给出，不再依赖 /api/overview
       const data = await this.model.turnwatch({
         grade: this.state.turnwatchGrade,
         limit: SCREEN_LIMIT,

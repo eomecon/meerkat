@@ -1462,8 +1462,47 @@ export class DashboardView {
     const rows = Array.isArray(data.items) ? data.items : [];
     const buckets = Array.isArray(data.buckets) ? data.buckets : [];
 
+    const observeDate = data.trade_date || '';
+    // 只认 /api/turnwatch 自带的 latest_date；拿不到就绝不回显旧名单
+    const latestDate = (data.latest_date || '').trim();
+    if (!latestDate) {
+      this.renderTurnWatchTabs('', []);
+      d.turnwatchDate.textContent = '无法确认最新交易日';
+      d.turnwatchFilterHint.textContent = '全部档位';
+      d.turnwatchInfo.textContent = '拿不到全市场最新交易日，名单暂不显示';
+      d.turnwatchRows.replaceChildren();
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.className = 'table-empty';
+      td.colSpan = 16;
+      td.append('无法确认最新交易日，');
+      const retry = el('button', 'link-btn', '点击重试');
+      retry.addEventListener('click', () => this.emit('retryTurnWatch'));
+      td.append(retry);
+      tr.append(td);
+      d.turnwatchRows.append(tr);
+      return;
+    }
+
+    const hasToday = observeDate !== '' && latestDate === observeDate;
+    if (!hasToday) {
+      // 当日没有数据：只标明「无数据」，绝不回显上一个交易日的名单
+      const day = latestDate;
+      this.renderTurnWatchTabs('', []);
+      d.turnwatchDate.textContent = '观察日 ' + day + ' · 当日无数据';
+      d.turnwatchFilterHint.textContent = '全部档位';
+      d.turnwatchInfo.textContent = '当日没有形态成立的股票';
+      d.turnwatchRows.replaceChildren();
+      const tr = document.createElement('tr');
+      const td = el('td', 'table-empty', day + ' 全市场没有形态成立的股票');
+      td.colSpan = 16;
+      tr.append(td);
+      d.turnwatchRows.append(tr);
+      return;
+    }
+
     this.renderTurnWatchTabs(grade, buckets);
-    d.turnwatchDate.textContent = data.trade_date ? '观察日 ' + data.trade_date : '无数据';
+    d.turnwatchDate.textContent = observeDate ? '观察日 ' + observeDate : '无数据';
     d.turnwatchFilterHint.textContent = grade ? '筛选：' + (GRADE_LABEL[grade] || grade) : '全部档位';
 
     const selectedBucket = buckets.find((bucket) => bucket.grade === grade);

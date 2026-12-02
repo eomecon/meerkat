@@ -158,6 +158,12 @@ func (s *Store) TurnWatch(ctx context.Context, grade string, limit int, filter d
 		Items:   []domain.TurnWatchRank{},
 	}
 
+	latest, err := s.latestTradeDate(ctx)
+	if err != nil {
+		return out, err
+	}
+	out.LatestDate = latest
+
 	type dateRow struct {
 		TradeDate string `json:"trade_date"`
 	}

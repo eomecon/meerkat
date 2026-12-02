@@ -373,10 +373,11 @@ type TurnWatchBucket struct {
 
 // TurnWatchPage 是拐头观察榜所需的数据。
 type TurnWatchPage struct {
-	TradeDate string            `json:"trade_date"`
-	Total     int               `json:"total"`
-	Buckets   []TurnWatchBucket `json:"buckets"`
-	Items     []TurnWatchRank   `json:"items"`
+	TradeDate  string            `json:"trade_date"`
+	LatestDate string            `json:"latest_date"` // 全市场 kline 最新交易日，供前端判断「当日有没有数据」
+	Total      int               `json:"total"`
+	Buckets    []TurnWatchBucket `json:"buckets"`
+	Items      []TurnWatchRank   `json:"items"`
 }
 
 // SectorEnv 是个股首板当日所属行业的资金环境。

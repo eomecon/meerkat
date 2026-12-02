@@ -685,8 +685,9 @@ func TestFirstBoardValidation(t *testing.T) {
 
 func TestTurnWatchEndpoint(t *testing.T) {
 	st := &fakeStore{turnWatch: domain.TurnWatchPage{
-		TradeDate: "2026-12-01",
-		Total:     2,
+		TradeDate:  "2026-12-01",
+		LatestDate: "2026-12-02",
+		Total:      2,
 		Buckets: []domain.TurnWatchBucket{
 			{Grade: "full", Total: 1, Passed: 1},
 			{Grade: "near", Total: 1, Passed: 0},
@@ -713,7 +714,7 @@ func TestTurnWatchEndpoint(t *testing.T) {
 
 	var body domain.TurnWatchPage
 	decodeJSON(t, rec, &body)
-	if body.TradeDate != "2026-12-01" || body.Total != 2 || len(body.Buckets) != 2 {
+	if body.TradeDate != "2026-12-01" || body.LatestDate != "2026-12-02" || body.Total != 2 || len(body.Buckets) != 2 {
 		t.Fatalf("unexpected page: %+v", body)
 	}
 	if len(body.Items) != 1 {
